@@ -25,6 +25,12 @@ private struct ArtistDeletionRequest: Identifiable {
     var id: String { entry.id.uuidString }
 }
 
+private struct ArtistMergeRequest: Identifiable {
+    let suggestion: ArtistAliasMergeSuggestion
+    let aliasTrackCount: Int
+    var id: String { suggestion.id }
+}
+
 
 struct AllArtistsView: View {
     let pageController: PlaylistPageController
@@ -34,6 +40,11 @@ struct AllArtistsView: View {
     @EnvironmentObject private var themeStore: ThemeStore
 
     @State private var deletionRequest: ArtistDeletionRequest?
+    @State private var mergeRequest: ArtistMergeRequest?
+    @State private var mergingSuggestionID: String?
+    @State private var dismissedSuggestionIDs: Set<String> = []
+    @State private var cachedAliasSuggestions: [ArtistAliasMergeSuggestion] = []
+    @State private var isAliasBannerExpanded = true
     @State private var editingArtist: ArtistEntry?
     @State private var toolbarTopInset: CGFloat = 0
     @State private var scrollPositionID: UUID?
@@ -45,13 +56,15 @@ struct AllArtistsView: View {
         let palette = themeStore.appForegroundPalette
         let primary = palette.primaryColor
         let secondary = palette.secondaryColor
+        let accent = themeStore.accentColor
         let artists = filteredArtists
         let visibleIDs = artists.map(\.id)
         let customSourceIDs = customOrderSourceArtists.map(\.id)
         return list(
             artists,
             primary: primary,
-            secondary: secondary
+            secondary: secondary,
+            accent: accent
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
@@ -120,6 +133,33 @@ struct AllArtistsView: View {
                 )
             )
         }
+        .alert(
+            NSLocalizedString("artists.alias_merge.confirm_title", comment: ""),
+            isPresented: Binding(
+                get: { mergeRequest != nil },
+                set: { if !$0 { mergeRequest = nil } }
+            ),
+            presenting: mergeRequest
+        ) { request in
+            Button(NSLocalizedString("artists.alias_merge.merge", comment: "")) {
+                let suggestion = request.suggestion
+                mergeRequest = nil
+                performMerge(suggestion)
+            }
+            Button(
+                NSLocalizedString("edit.track.cancel", comment: ""),
+                role: .cancel
+            ) { mergeRequest = nil }
+        } message: { request in
+            Text(
+                String(
+                    format: NSLocalizedString("artists.alias_merge.confirm_message", comment: ""),
+                    request.suggestion.aliasDisplayName,
+                    request.aliasTrackCount,
+                    request.suggestion.primaryDisplayName
+                )
+            )
+        }
         .sheet(item: $editingArtist) { entry in
             ArtistInfoEditSheet(entry: entry) {}
                 .presentationSizing(.page)
@@ -128,6 +168,14 @@ struct AllArtistsView: View {
             PlaylistTopChromeInsetReader(topInset: $toolbarTopInset)
                 .allowsHitTesting(false)
         )
+        .task(id: artistAliasSignature) {
+            let hadSuggestions = !cachedAliasSuggestions.isEmpty
+            let detected = ArtistAliasDetector.detectSuggestions(in: visibleArtistEntries)
+            cachedAliasSuggestions = detected
+            if !hadSuggestions && !detected.isEmpty {
+                isAliasBannerExpanded = detected.count <= 3
+            }
+        }
         .task {
             guard let savedID = pageController.collectionScrollPosition(for: .allArtists) else { return }
             try? await Task.sleep(for: .milliseconds(40))
@@ -141,63 +189,88 @@ struct AllArtistsView: View {
     private func list(
         _ artists: [ArtistEntry],
         primary: Color,
-        secondary: Color
+        secondary: Color,
+        accent: Color
     ) -> some View {
-        GeometryReader { proxy in
+        let suggestions = visibleAliasSuggestions
+        return GeometryReader { proxy in
             ScrollView(.vertical) {
-                ReorderableMultiselectRowsSection(
-                    rows: artists,
-                    isMultiselectMode: pageController.isMultiselectMode,
-                    selectedIDs: pageController.selectedTrackIDs,
-                    canReorder: pageController.canManuallyReorderCurrentCollection,
-                    isSearchFiltering: isFiltering,
-                    coordinateSpaceName: "artistCollectionReorderSpace",
-                    rowCornerRadius: 12,
-                    bottomSpacerHeight: 120,
-                    badgeText: { "\($0)" },
-                    rowHeight: { _ in 76 },
-                    onClearSelection: {
-                        pageController.clearMultiselectState()
-                    },
-                    onBeginReorder: {
-                        pageController.beginManualTrackReorderInteraction()
-                    },
-                    onEndReorder: {
-                        pageController.endManualTrackReorderInteraction()
-                    },
-                    onCommitOrder: { orderedIDs in
-                        pageController.commitManualCollectionOrder(
-                            orderedItemIDs: orderedIDs,
-                            reason: "manual-artist-reorder"
-                        )
-                    },
-                    rowContent: { artist, _, _ in
-                        ArtistListRow(
-                            artist: artist,
-                            trackCount: trackCount(for: artist),
-                            albumCount: albumCount(for: artist),
+                VStack(alignment: .leading, spacing: 12) {
+                    if !suggestions.isEmpty {
+                        ArtistAliasMergeBanner(
+                            suggestions: suggestions,
+                            isExpanded: $isAliasBannerExpanded,
+                            mergingSuggestionID: mergingSuggestionID,
                             titleColor: primary,
                             subtitleColor: secondary,
-                            onOpen: { handleRowTap(artist) },
-                            onEdit: { editingArtist = artist },
-                            onDelete: { requestDelete(artist) }
-                        )
-                        .libraryTrackDropTarget(.artist(artist.canonicalName), cornerRadius: 12)
-                    },
-                    floatingContent: { artist in
-                        ArtistListRow(
-                            artist: artist,
-                            trackCount: trackCount(for: artist),
-                            albumCount: albumCount(for: artist),
-                            titleColor: primary,
-                            subtitleColor: secondary,
-                            enableSecondaryInteractions: false,
-                            onOpen: {},
-                            onEdit: {},
-                            onDelete: {}
+                            accentColor: accent,
+                            trackCountForCanonical: trackCount(forCanonicalName:),
+                            onRequestMerge: requestMerge(_:),
+                            onDismiss: { suggestion in
+                                dismissedSuggestionIDs.insert(suggestion.id)
+                            },
+                            onDismissAll: {
+                                for suggestion in suggestions {
+                                    dismissedSuggestionIDs.insert(suggestion.id)
+                                }
+                            }
                         )
                     }
-                )
+
+                    ReorderableMultiselectRowsSection(
+                        rows: artists,
+                        isMultiselectMode: pageController.isMultiselectMode,
+                        selectedIDs: pageController.selectedTrackIDs,
+                        canReorder: pageController.canManuallyReorderCurrentCollection,
+                        isSearchFiltering: isFiltering,
+                        coordinateSpaceName: "artistCollectionReorderSpace",
+                        rowCornerRadius: 12,
+                        bottomSpacerHeight: 120,
+                        badgeText: { "\($0)" },
+                        rowHeight: { _ in 76 },
+                        onClearSelection: {
+                            pageController.clearMultiselectState()
+                        },
+                        onBeginReorder: {
+                            pageController.beginManualTrackReorderInteraction()
+                        },
+                        onEndReorder: {
+                            pageController.endManualTrackReorderInteraction()
+                        },
+                        onCommitOrder: { orderedIDs in
+                            pageController.commitManualCollectionOrder(
+                                orderedItemIDs: orderedIDs,
+                                reason: "manual-artist-reorder"
+                            )
+                        },
+                        rowContent: { artist, _, _ in
+                            ArtistListRow(
+                                artist: artist,
+                                trackCount: trackCount(for: artist),
+                                albumCount: albumCount(for: artist),
+                                titleColor: primary,
+                                subtitleColor: secondary,
+                                onOpen: { handleRowTap(artist) },
+                                onEdit: { editingArtist = artist },
+                                onDelete: { requestDelete(artist) }
+                            )
+                            .libraryTrackDropTarget(.artist(artist.canonicalName), cornerRadius: 12)
+                        },
+                        floatingContent: { artist in
+                            ArtistListRow(
+                                artist: artist,
+                                trackCount: trackCount(for: artist),
+                                albumCount: albumCount(for: artist),
+                                titleColor: primary,
+                                subtitleColor: secondary,
+                                enableSecondaryInteractions: false,
+                                onOpen: {},
+                                onEdit: {},
+                                onDelete: {}
+                            )
+                        }
+                    )
+                }
                 .padding(.horizontal, Constants.Layout.listHorizontalPadding)
                 .padding(.top, 16 + toolbarTopInset)
             }
@@ -270,6 +343,17 @@ struct AllArtistsView: View {
         libraryVM.artistEntries.filter { !$0.isSupersededCredit }
     }
 
+    private var visibleAliasSuggestions: [ArtistAliasMergeSuggestion] {
+        guard !isFiltering else { return [] }
+        return cachedAliasSuggestions.filter { !dismissedSuggestionIDs.contains($0.id) }
+    }
+
+    private var artistAliasSignature: [String] {
+        visibleArtistEntries.map {
+            "\($0.id.uuidString)|\($0.canonicalName)|\($0.displayName)|\($0.foreignName)|\($0.qqMusicSingerMid ?? "")|\($0.trackCount)"
+        }
+    }
+
     private var normalizedSearchText: String {
         pageController.searchText
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -298,6 +382,15 @@ struct AllArtistsView: View {
         let canonical = artist.canonicalName
         return libraryVM.allTracks.lazy
             .filter { LibraryNormalization.containsArtist(canonical, in: $0) }
+            .count
+    }
+
+    private func trackCount(forCanonicalName canonicalName: String) -> Int {
+        if let entry = libraryVM.artistEntries.first(where: { $0.canonicalName == canonicalName }) {
+            return trackCount(for: entry)
+        }
+        return libraryVM.allTracks.lazy
+            .filter { LibraryNormalization.containsArtist(canonicalName, in: $0) }
             .count
     }
 
@@ -338,6 +431,25 @@ struct AllArtistsView: View {
         )
     }
 
+    private func requestMerge(_ suggestion: ArtistAliasMergeSuggestion) {
+        mergeRequest = ArtistMergeRequest(
+            suggestion: suggestion,
+            aliasTrackCount: trackCount(forCanonicalName: suggestion.aliasCanonicalName)
+        )
+    }
+
+    private func performMerge(_ suggestion: ArtistAliasMergeSuggestion) {
+        guard mergingSuggestionID == nil else { return }
+        mergingSuggestionID = suggestion.id
+        Task {
+            defer { mergingSuggestionID = nil }
+            let merged = await libraryVM.mergeArtistAlias(suggestion)
+            if merged {
+                dismissedSuggestionIDs.remove(suggestion.id)
+            }
+        }
+    }
+
     private func compareInt(_ a: Int, _ b: Int) -> ComparisonResult {
         a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending)
     }
@@ -356,6 +468,147 @@ struct AllArtistsView: View {
             return lhs.hasData ? .orderedDescending : .orderedAscending
         }
         return compareDouble(lhs.value, rhs.value)
+    }
+}
+
+// MARK: - Alias Merge Suggestions Banner
+
+private struct ArtistAliasMergeBanner: View {
+    let suggestions: [ArtistAliasMergeSuggestion]
+    @Binding var isExpanded: Bool
+    let mergingSuggestionID: String?
+    let titleColor: Color
+    let subtitleColor: Color
+    let accentColor: Color
+    let trackCountForCanonical: (String) -> Int
+    let onRequestMerge: (ArtistAliasMergeSuggestion) -> Void
+    let onDismiss: (ArtistAliasMergeSuggestion) -> Void
+    let onDismissAll: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            headerRow
+            if isExpanded {
+                ForEach(suggestions) { suggestion in
+                    hairlineDivider
+                    suggestionRow(suggestion)
+                }
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035))
+        )
+        .motionAnimation(.microInteraction, value: isExpanded)
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 10) {
+            Button {
+                isExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.merge")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accentColor)
+                    Text(
+                        String(
+                            format: NSLocalizedString("artists.alias_merge.banner_title", comment: ""),
+                            suggestions.count
+                        )
+                    )
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(titleColor)
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(subtitleColor)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 8)
+
+            if suggestions.count > 1 {
+                Button(NSLocalizedString("artists.alias_merge.dismiss_all", comment: "")) {
+                    onDismissAll()
+                }
+                .font(.system(size: 12, weight: .medium))
+                .buttonStyle(AppPanelButtonStyle())
+                .disabled(mergingSuggestionID != nil)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func suggestionRow(_ suggestion: ArtistAliasMergeSuggestion) -> some View {
+        let isMergingThis = mergingSuggestionID == suggestion.id
+        let isBusy = mergingSuggestionID != nil
+        let aliasCount = trackCountForCanonical(suggestion.aliasCanonicalName)
+        let primaryCount = trackCountForCanonical(suggestion.primaryCanonicalName)
+
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(suggestion.aliasDisplayName) → \(suggestion.primaryDisplayName)")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(titleColor)
+                    .lineLimit(1)
+                Text(
+                    String(
+                        format: NSLocalizedString("artists.alias_merge.track_summary", comment: ""),
+                        localizedReason(suggestion.reason),
+                        aliasCount,
+                        primaryCount
+                    )
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(subtitleColor)
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if isMergingThis {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.horizontal, 8)
+            } else {
+                Button(NSLocalizedString("artists.alias_merge.dismiss", comment: "")) {
+                    onDismiss(suggestion)
+                }
+                .font(.system(size: 12, weight: .medium))
+                .buttonStyle(AppPanelButtonStyle())
+                .disabled(isBusy)
+
+                Button(NSLocalizedString("artists.alias_merge.merge", comment: "")) {
+                    onRequestMerge(suggestion)
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .buttonStyle(AppPanelButtonStyle(tint: accentColor))
+                .disabled(isBusy)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    private var hairlineDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
+            .frame(height: 0.5)
+            .padding(.horizontal, 14)
+    }
+
+    private func localizedReason(_ reason: ArtistAliasMatchReason) -> String {
+        switch reason {
+        case .sharedCatalogID:
+            return NSLocalizedString("artists.alias_merge.reason.shared_catalog_id", comment: "")
+        case .foreignNameMatch:
+            return NSLocalizedString("artists.alias_merge.reason.foreign_name", comment: "")
+        }
     }
 }
 

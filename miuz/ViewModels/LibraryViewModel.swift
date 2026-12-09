@@ -3608,6 +3608,47 @@ final class LibraryViewModel {
         return true
     }
 
+    @discardableResult
+    func mergeArtistAlias(_ suggestion: ArtistAliasMergeSuggestion) async -> Bool {
+        await performOwnedLibraryMutation(rejectingWith: false) {
+            try await self.mergeArtistAliasWithoutOwnership(suggestion)
+        }
+    }
+
+    private func mergeArtistAliasWithoutOwnership(
+        _ suggestion: ArtistAliasMergeSuggestion
+    ) async throws -> Bool {
+        let entries = await repository.fetchArtistEntries()
+        guard let alias = entries.first(where: { $0.canonicalName == suggestion.aliasCanonicalName }),
+              let primary = entries.first(where: { $0.canonicalName == suggestion.primaryCanonicalName }),
+              alias.id != primary.id else {
+            return false
+        }
+
+        let merged = ArtistAliasDetector.mergedArtistPayload(primary: primary, alias: alias)
+        try await repository.applyArtistEdits(original: alias, updated: merged)
+
+        if currentSelection == .artist(alias.canonicalName) {
+            currentSelection = .artist(primary.canonicalName)
+        }
+        await invalidateDetailSelectionCachesIfNeeded(
+            selectionIdentities: selectionIdentityVariants(
+                for: .artist(alias.canonicalName),
+                entityIDOverride: alias.id
+            ).union(
+                selectionIdentityVariants(
+                    for: .artist(primary.canonicalName),
+                    entityIDOverride: primary.id
+                )
+            )
+        )
+        artistEntries = await repository.fetchArtistEntries()
+        albumEntries = await repository.fetchAlbumEntries()
+        await finishRepositoryTrackUpdates()
+        markRefreshTrigger(affectsHome: true)
+        return true
+    }
+
     func saveAlbumEntry(_ entry: AlbumEntry) async {
         await performOwnedLibraryMutation(rejectingWith: ()) {
             try await self.saveAlbumEntryWithoutOwnership(entry)
