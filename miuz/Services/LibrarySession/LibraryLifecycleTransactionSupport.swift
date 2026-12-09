@@ -95,10 +95,8 @@ nonisolated enum LibraryRootLocationPolicy {
         let defaultRoots = defaultRootURL.map { [$0] } ?? LibraryLocationStore.factoryDefaultRootURLs
         if defaultRoots.contains(where: { $0.standardizedFileURL.path == recordedRoot.path }) { return true }
         // Earlier builds recorded the bookmark's destination in the Trash.
-        // Both exact factory directory names can appear there.
         return isInTrash(recordedRoot)
-            && [LibraryPaths.legacyRootDirectoryName, LibraryPaths.rootDirectoryName]
-                .contains(recordedRoot.lastPathComponent)
+            && recordedRoot.lastPathComponent == LibraryPaths.rootDirectoryName
     }
 
     static func canFlush(_ context: LibraryContext) throws -> Bool {

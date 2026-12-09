@@ -8,7 +8,7 @@
 import Foundation
 
 nonisolated enum CoverArtArchiveService {
-    private static let userAgent = "miuz/1.0 (https://github.com/kains2866/Muci)"
+    private static let userAgent = "miuz/1.0 (https://github.com/kains2866/miuz)"
     private static let maxImageBytes = 12_000_000
 
     static func frontCoverURL(releaseMBID: String, size: Int = 500) -> URL? {

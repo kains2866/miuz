@@ -38,7 +38,7 @@ WavPack 混合模式的 `.wvc` 校正文件应与 `.wv` 放在同一目录并保
 
 打开下载的 DMG，将 `Muci.app` 拖入「应用程序」。在本分支发布签名更新源前，App 内的更新入口会打开本分支的 Releases 页面，后台更新检查暂停。
 
-- [查看发布版本](https://github.com/kains2866/Muci/releases)
+- [查看发布版本](https://github.com/kains2866/miuz/releases)
 - [接入 MCP、CLI 或 Agent Skill](docs/automation-mcp.md)
 
 ## 系统要求
@@ -49,7 +49,7 @@ WavPack 混合模式的 `.wvc` 校正文件应与 `.wv` 放在同一目录并保
 ## 从源码构建
 
 ```sh
-git clone --recurse-submodules https://github.com/kains2866/Muci.git
+git clone --recurse-submodules https://github.com/kains2866/miuz.git
 cd Muci
 ./scripts/bootstrap.sh
 ./scripts/verify.sh
@@ -113,7 +113,7 @@ git submodule update --init --recursive
 
 ## 参与贡献
 
-缺陷和功能建议可提交到 [GitHub Issues](https://github.com/kains2866/Muci/issues)。请先搜索已有 Issue，附上 macOS 版本、Mac 架构、复现步骤和预期结果。安全问题不要发公开 Issue，请按 `SECURITY.md` 的私密渠道报告。
+缺陷和功能建议可提交到 [GitHub Issues](https://github.com/kains2866/miuz/issues)。请先搜索已有 Issue，附上 macOS 版本、Mac 架构、复现步骤和预期结果。安全问题不要发公开 Issue，请按 `SECURITY.md` 的私密渠道报告。
 
 贡献代码前请阅读 `CONTRIBUTING.md`。
 

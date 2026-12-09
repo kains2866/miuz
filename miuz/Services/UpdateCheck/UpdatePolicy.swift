@@ -6,7 +6,7 @@
 import Foundation
 
 nonisolated enum ForkProjectLinks {
-    static let repository = URL(string: "https://github.com/kains2866/Muci")!
+    static let repository = URL(string: "https://github.com/kains2866/miuz")!
     static let issues = repository.appendingPathComponent("issues")
     static let releases = repository.appendingPathComponent("releases")
 

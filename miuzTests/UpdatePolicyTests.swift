@@ -147,7 +147,7 @@ final class UpdatePreferencesTests: XCTestCase {
         XCTAssertEqual(environment.allowedSparkleChannels, [])
         XCTAssertEqual(
             environment.primaryFeedURL.absoluteString,
-            "https://github.com/kains2866/Muci/releases/latest/download/appcast.xml"
+            "https://github.com/kains2866/miuz/releases/latest/download/appcast.xml"
         )
     }
 
@@ -155,9 +155,9 @@ final class UpdatePreferencesTests: XCTestCase {
         var info = productionEnvironmentInfo()
         info[UpdateEnvironment.releaseChannelKey] = "test"
         info[UpdateEnvironment.testPrimaryFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/appcast.xml"
         info[UpdateEnvironment.testFallbackFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/fallback-appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/fallback-appcast.xml"
         info[UpdateEnvironment.testPublicKeyKey] = testSigningKey
         info[UpdateEnvironment.primaryFeedURLKey] =
             info[UpdateEnvironment.testPrimaryFeedURLKey]
@@ -180,9 +180,9 @@ final class UpdatePreferencesTests: XCTestCase {
         var info = productionEnvironmentInfo()
         info[UpdateEnvironment.releaseChannelKey] = "test"
         info[UpdateEnvironment.testPrimaryFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/appcast.xml"
         info[UpdateEnvironment.testFallbackFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/fallback-appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/fallback-appcast.xml"
 
         XCTAssertThrowsError(try UpdateEnvironment.resolve(info: info)) { error in
             XCTAssertEqual(
@@ -196,9 +196,9 @@ final class UpdatePreferencesTests: XCTestCase {
         var info = productionEnvironmentInfo()
         info[UpdateEnvironment.releaseChannelKey] = "test"
         info[UpdateEnvironment.testPrimaryFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/appcast.xml"
         info[UpdateEnvironment.testFallbackFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/fallback-appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/fallback-appcast.xml"
         info[UpdateEnvironment.testPublicKeyKey] = testSigningKey
 
         XCTAssertThrowsError(try UpdateEnvironment.resolve(info: info))
@@ -208,9 +208,9 @@ final class UpdatePreferencesTests: XCTestCase {
         var info = productionEnvironmentInfo()
         info[UpdateEnvironment.releaseChannelKey] = "test"
         info[UpdateEnvironment.testPrimaryFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/appcast.xml"
         info[UpdateEnvironment.testFallbackFeedURLKey] =
-            "https://github.com/kains2866/Muci/releases/download/test/fallback-appcast.xml"
+            "https://github.com/kains2866/miuz/releases/download/test/fallback-appcast.xml"
         info[UpdateEnvironment.testPublicKeyKey] = productionSigningKey
         info[UpdateEnvironment.primaryFeedURLKey] =
             info[UpdateEnvironment.testPrimaryFeedURLKey]
@@ -294,8 +294,8 @@ final class UpdatePreferencesTests: XCTestCase {
 
     private func productionEnvironmentInfo() -> [String: Any] {
         [
-            UpdateEnvironment.primaryFeedURLKey: "https://github.com/kains2866/Muci/releases/latest/download/appcast.xml",
-            UpdateEnvironment.fallbackFeedURLKey: "https://github.com/kains2866/Muci/releases/download/feed/appcast.xml",
+            UpdateEnvironment.primaryFeedURLKey: "https://github.com/kains2866/miuz/releases/latest/download/appcast.xml",
+            UpdateEnvironment.fallbackFeedURLKey: "https://github.com/kains2866/miuz/releases/download/feed/appcast.xml",
             UpdateEnvironment.productionPublicKeyKey: productionSigningKey,
             UpdateEnvironment.publicKeyKey: productionSigningKey,
         ]

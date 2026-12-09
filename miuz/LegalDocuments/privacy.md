@@ -23,10 +23,10 @@
 
 “提交反馈”会打开本分支的 GitHub Issues。App 不会附加或发送日志、崩溃报告、安装标识或其他诊断资料。GitHub Issues 是公开页面，发布前请检查自行填写的内容和附件。
 
-反馈：https://github.com/kains2866/Muci/issues
+反馈：https://github.com/kains2866/miuz/issues
 
 ## 四、开放源代码与政策更新
 
 源代码和政策修订记录可在本分支的项目仓库查看。
 
-项目地址：https://github.com/kains2866/Muci
+项目地址：https://github.com/kains2866/miuz

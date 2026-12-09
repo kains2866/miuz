@@ -67,5 +67,5 @@ miuz 是一款本地音乐播放与管理工具，提供本地音乐播放、歌
 
 如对本协议有任何疑问、建议或投诉，请通过以下方式联系我们：
 
-反馈：https://github.com/kains2866/Muci/issues
-项目地址：https://github.com/kains2866/Muci
+反馈：https://github.com/kains2866/miuz/issues
+项目地址：https://github.com/kains2866/miuz
