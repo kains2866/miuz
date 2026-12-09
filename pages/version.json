@@ -1,12 +1,12 @@
 {
-  "latestVersion": "2.5.1",
-  "build_number": 28,
-  "releaseURL": "https://github.com/kains2866/miuz/releases",
-  "notes": "miuz 适用于 Apple Silicon（arm64），macOS 26 或更高版本。请前往 Releases 页面获取最新构建版本。",
-  "version": "2.5.1",
-  "build": "28",
+  "latestVersion": "2.6.0",
+  "build_number": 29,
+  "releaseURL": "https://github.com/kains2866/miuz/releases/tag/v2.6.0",
+  "notes": "miuz 2.6.0（构建 29）适用于 Apple Silicon（arm64），macOS 26 或更高版本。首个独立 miuz 正式版本，包含全量品牌独立、包体积瘦身与 5k 曲库排序优化、Cover Art Archive / LRCLIB 一体化元数据补全、多艺人拆分与别名合并 UI，以及全局弹窗与界面一致性打磨。",
+  "version": "2.6.0",
+  "build": "29",
   "channel": "production",
-  "release_notes_url": "https://github.com/kains2866/miuz/releases",
-  "dmg_url": "",
-  "generated_at": "2026-12-09T14:52:00Z"
+  "release_notes_url": "https://github.com/kains2866/miuz/releases/tag/v2.6.0",
+  "dmg_url": "https://github.com/kains2866/miuz/releases/download/v2.6.0/miuz-2.6.0-macOS-arm64.dmg",
+  "generated_at": "2026-12-09T15:52:00Z"
 }

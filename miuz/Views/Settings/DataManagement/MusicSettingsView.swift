@@ -342,36 +342,37 @@ struct MusicSettingsView: View {
 
     private var libraryDiagnosticsSection: some View {
         let summary = libraryVM.diagnostics.summary
-        return SettingsSection("资料库概览") {
-            libraryOverviewContent(summary)
-            if appSession.unresolvedLibraryMutationCount > 0 {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("未完成的资料库操作：\(appSession.unresolvedLibraryMutationCount)")
-                            .font(.callout.weight(.medium))
-                        Text("核对后会归档已验证的记录；未核对记录涉及的内容暂不接受新的写入。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("核对记录") {
-                        Task { await appSession.verifyUnsettledLibraryMutations() }
-                    }
-                    .audioDSPCapsuleButtonStyle()
-
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
+        return SettingsSection("资料库概览", headerTrailing: {
+            Button("检查资料库") {
+                appSession.presentLibraryRepair()
             }
-            HStack {
-                Spacer()
-                Button("检查资料库") {
-                    appSession.presentLibraryRepair()
+            .font(.caption.weight(.medium))
+            .buttonStyle(AppPanelButtonStyle())
+        }) {
+            VStack(alignment: .leading, spacing: 12) {
+                libraryOverviewContent(summary)
+                if appSession.unresolvedLibraryMutationCount > 0 {
+                    Divider()
+                        .opacity(0.45)
+                        .padding(.horizontal, 14)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("未完成的资料库操作：\(appSession.unresolvedLibraryMutationCount)")
+                                .font(.callout.weight(.medium))
+                            Text("核对后会归档已验证的记录；未核对记录涉及的内容暂不接受新的写入。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("核对记录") {
+                            Task { await appSession.verifyUnsettledLibraryMutations() }
+                        }
+                        .audioDSPCapsuleButtonStyle()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
                 }
-                .audioDSPCapsuleButtonStyle()
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 14)
         }
         .onAppear {
             libraryVM.refreshDiagnostics()
