@@ -1,12 +1,12 @@
 {
   "latestVersion": "2.5.1",
   "build_number": 28,
-  "releaseURL": "https://github.com/kains2866/Muci/releases/tag/v2.5.1-kains.1",
-  "notes": "适用于 Apple Silicon（arm64），macOS 26 或更高版本。应用内版本为 **2.5.1（构建 28）**。[对应源码](https://github.com/kains2866/Muci/tree/efd00b3d4bdee465b359e7a9db132051755848f4)\n\n### 播放修复\n\n- 切换歌单后，顶部播放键只会启动当前歌单。[#46](https://github.com/kains2866/Muci/issues/46)\n- 恢复随机播放时保留原队列的曲目范围和播放模式，并在原进度处暂停。[#47](https://github.com/kains2866/Muci/issues/47)\n- 从资料库删除歌曲时，保留随机队列的其余候选曲目和当前播放位置。[#48](https://github.com/kains2866/Muci/issues/48)\n\n### 安装与更新\n\n1. 用 ⌘Q 退出正在运行的 Muci。\n2. 打开 DMG，将 `Muci.app` 拖入「应用程序」。已装旧版时选择「替换」。\n3. 从「应用程序」打开 Muci。应用沿用 `kmgccc.player` 标识，继续使用已保存的资料库和偏好设置。\n\n安装包使用 ad-hoc 签名，未经 Apple Developer ID 签名或公证。若 macOS 拦截首次启动，可在「系统设置 → 隐私与安全性」中确认打开。[Apple 官方说明](https://support.apple.com/zh-cn/102445)\n\n公开安装包随附两款内置皮肤，省略上游皮肤预览素材和两段彩蛋音效。\n\n日常安装只需下载 DMG。`.symbols.zip` 用于崩溃符号化，`.sha256` 提供安装包和符号包的 SHA-256 校验值。",
+  "releaseURL": "https://github.com/kains2866/miuz/releases",
+  "notes": "miuz 适用于 Apple Silicon（arm64），macOS 26 或更高版本。请前往 Releases 页面获取最新构建版本。",
   "version": "2.5.1",
   "build": "28",
   "channel": "production",
-  "release_notes_url": "https://github.com/kains2866/Muci/releases/tag/v2.5.1-kains.1",
-  "dmg_url": "https://github.com/kains2866/Muci/releases/download/v2.5.1-kains.1/Muci-2.5.1-kains.1-macOS-arm64.dmg",
-  "generated_at": "2026-12-04T17:19:12Z"
+  "release_notes_url": "https://github.com/kains2866/miuz/releases",
+  "dmg_url": "",
+  "generated_at": "2026-12-09T14:52:00Z"
 }
