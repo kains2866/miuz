@@ -31,19 +31,16 @@ nonisolated enum TrackInfoEditorTab: Int, CaseIterable, Identifiable, InfoEditor
 }
 
 enum TrackInfoEditorLayout {
-    /// Inner scroll areas stop short of the trailing edge; the pointer over
-    /// that strip scrolls the page instead of the inner list.
-    static let scrollGutter: CGFloat = 64
+    static let scrollGutter: CGFloat = 0
     static let fieldLabelWidth: CGFloat = 76
     static let rowSpacing: CGFloat = 10
     static let pageBottomRoom: CGFloat = 24
 }
 
 extension View {
-    /// Leading-aligned inner scroll area with a free trailing gutter.
+    /// Full-width leading-aligned inner scroll area matching parent card symmetry.
     func trackInfoInnerScrollArea() -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, TrackInfoEditorLayout.scrollGutter)
     }
 
     /// Settings typography, foreground palette and section cards for editor
@@ -461,24 +458,23 @@ struct TrackInfoMetadataLookupSection: View {
 
     var body: some View {
         SettingsSection("在线匹配", info: "联网查找这首歌，补全专辑、介绍、流派与发行信息。") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    if isLookupInFlight {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    Text(message ?? "按当前标题与艺人联网检索可匹配条目")
+                        .settingsDescriptionStyle()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
                     Button(action: onFetch) {
                         Label("查找元数据", systemImage: "sparkle.magnifyingglass")
                     }
                     .buttonStyle(AppPanelButtonStyle())
                     .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
                     .disabled(isLookupInFlight)
-
-                    if isLookupInFlight {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-
-                    if let message {
-                        Text(message)
-                            .settingsDescriptionStyle()
-                    }
                 }
 
                 if !candidates.isEmpty {
@@ -533,6 +529,55 @@ struct TrackInfoMetadataRecordSection: View {
     }
 }
 
+nonisolated enum TrackInfoLyricsFormatter {
+    static func isTTML(_ text: String) -> Bool {
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.contains("<tt") && lower.contains("</tt>")
+    }
+
+    /// Extracts human-readable lyric lines from TTML `<p>` elements for clean previewing.
+    static func readableTTMLPreview(from text: String) -> String? {
+        guard isTTML(text) else { return nil }
+        guard let paragraphRegex = try? NSRegularExpression(
+            pattern: #"<p\b[^>]*>([\s\S]*?)</p>"#,
+            options: [.caseInsensitive]
+        ),
+        let tagRegex = try? NSRegularExpression(pattern: #"<[^>]+>"#, options: []) else {
+            return nil
+        }
+
+        let nsText = text as NSString
+        let matches = paragraphRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        var lines: [String] = []
+        lines.reserveCapacity(matches.count)
+
+        for match in matches where match.numberOfRanges > 1 {
+            let inner = nsText.substring(with: match.range(at: 1))
+            let innerNS = inner as NSString
+            let stripped = tagRegex.stringByReplacingMatches(
+                in: inner,
+                range: NSRange(location: 0, length: innerNS.length),
+                withTemplate: ""
+            )
+            let unescaped = stripped
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&quot;", with: "\"")
+                .replacingOccurrences(of: "&apos;", with: "'")
+                .replacingOccurrences(of: "&#39;", with: "'")
+                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !unescaped.isEmpty {
+                lines.append(unescaped)
+            }
+        }
+
+        guard !lines.isEmpty else { return nil }
+        return lines.joined(separator: "\n")
+    }
+}
+
 struct TrackInfoLyricsEditorSection: View {
     @Binding var lyricsText: String
     let validationMessage: String?
@@ -541,38 +586,63 @@ struct TrackInfoLyricsEditorSection: View {
 
     @Environment(\.openURL) private var openURL
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
+    @Environment(\.settingsAppForegroundColors) private var appColors
+    @State private var isEditingRawSource = false
 
     private static let amllDbURL = URL(string: "https://github.com/amll-dev/amll-ttml-db")!
     private static let ttmlToolURL = URL(string: "https://amll-ttml-tool.stevexmh.net/")!
 
     var body: some View {
+        let ttmlPreview = TrackInfoLyricsFormatter.readableTTMLPreview(from: lyricsText)
+        let showsReadablePreview = ttmlPreview != nil && !isEditingRawSource
+
         SettingsSection(
             "edit.track.lyrics",
-            info: "AMLL DB 的 TTML 歌词为 AMLL 设计，支持对唱与背景人声；网络转换的歌词只作缺失时的备选。也可以用 AMLL TTML Tool 制作歌词，自用或贡献给 AMLL DB。",
+            info: "AMLL DB 的 TTML 歌词支持逐字与对唱；网络转换的歌词作为缺失时的备选。",
             headerTrailing: {
-                HStack(spacing: 6) {
+                Menu {
                     Button {
                         openURL(Self.amllDbURL)
                     } label: {
-                        Label("AMLL DB", systemImage: "arrow.up.right.square")
+                        Label("打开 AMLL DB", systemImage: "arrow.up.right.square")
                     }
                     Button {
                         openURL(Self.ttmlToolURL)
                     } label: {
-                        Label("TTML Tool", systemImage: "hammer.fill")
+                        Label("打开 TTML Tool", systemImage: "hammer.fill")
                     }
+                } label: {
+                    Label("工具", systemImage: "ellipsis.circle")
+                        .font(.system(size: presentationStyle.captionFontSize, weight: .medium))
+                        .foregroundStyle(presentationStyle.settingsSecondaryTextColor(appColors: appColors))
                 }
-                .buttonStyle(AppPanelButtonStyle())
-                .font(.system(size: presentationStyle.captionFontSize, weight: .medium))
+                .menuStyle(.borderlessButton)
+                .fixedSize()
             }
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                TrackInfoTextEditorBox(
-                    prompt: "edit.track.paste_desc",
-                    text: $lyricsText,
-                    height: 220,
-                    monospaced: true
-                )
+                if showsReadablePreview, let ttmlPreview {
+                    ScrollView(.vertical) {
+                        Text(ttmlPreview)
+                            .font(.system(size: presentationStyle.rowFontSize))
+                            .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                            .lineSpacing(5)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    .frame(height: 220)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .appPopupContentBackground()
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    TrackInfoTextEditorBox(
+                        prompt: "edit.track.paste_desc",
+                        text: $lyricsText,
+                        height: 220,
+                        monospaced: true
+                    )
+                }
 
                 if let validationMessage {
                     Text(validationMessage)
@@ -583,6 +653,11 @@ struct TrackInfoLyricsEditorSection: View {
 
                 HStack(spacing: 8) {
                     Button("导入歌词文件…", action: onImport)
+                    if ttmlPreview != nil {
+                        Button(isEditingRawSource ? "预览歌词" : "编辑源码") {
+                            isEditingRawSource.toggle()
+                        }
+                    }
                     if let onClear {
                         Button("清除歌词", role: .destructive, action: onClear)
                             .disabled(lyricsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

@@ -98,6 +98,24 @@ struct AppPopupHeader: View {
     }
 }
 
+enum AppPopupColorContrast {
+    /// Returns a readable label color for a primary accent surface based on sRGB perceived luminance.
+    static func accentForeground(for color: NSColor) -> Color {
+        let rgb = color.usingColorSpace(.sRGB) ?? color.usingColorSpace(.deviceRGB) ?? color
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        rgb.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance > 0.56 ? Color.black.opacity(0.84) : Color.white.opacity(0.95)
+    }
+
+    static func accentForeground(for color: Color) -> Color {
+        accentForeground(for: NSColor(color))
+    }
+}
+
 private struct AppPopupAppearance: ViewModifier {
     var style: PopupStyle
     var foreground: AppForegroundPalette?
@@ -108,13 +126,17 @@ private struct AppPopupAppearance: ViewModifier {
 
     func body(content: Content) -> some View {
         let colors = foreground ?? themeStore.appForegroundPalette
+        let resolvedAccent = accent ?? themeStore.accentColor
+        let resolvedAccentForeground = accent.map { AppPopupColorContrast.accentForeground(for: $0) }
+            ?? AppPopupColorContrast.accentForeground(for: themeStore.accentNSColor)
         content
             .popupAppearance(
                 style: style,
                 palette: PopupPalette(
                     primary: primaryColor ?? colors.primaryColor, secondary: secondaryColor ?? colors.secondaryColor,
-                    accent: accent ?? themeStore.accentColor,
-                    surface: themeStore.semanticPalette.ambientSurfaceColor
+                    accent: resolvedAccent,
+                    surface: themeStore.semanticPalette.ambientSurfaceColor,
+                    accentForeground: resolvedAccentForeground
                 )
             )
             .foregroundStyle(primaryColor ?? colors.primaryColor)

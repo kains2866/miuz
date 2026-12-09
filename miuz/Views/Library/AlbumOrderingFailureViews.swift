@@ -64,10 +64,11 @@ private struct AlbumOrderingFailureDialogView: View {
 
     var body: some View {
         SettingsTaskDialog(
-            title: "专辑曲序",
+            title: "专辑曲目顺序",
             subtitle: subtitle,
             systemImage: "list.number",
             iconColor: themeStore.accentColor,
+            rendersSurface: false,
             onClose: onClose
         ) {
             if uiState.albumOrderingFailures.isEmpty {

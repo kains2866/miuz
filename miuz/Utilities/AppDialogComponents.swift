@@ -419,7 +419,10 @@ struct AppDialogGlassButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         var palette = popupPalette
-        if let tint { palette.accent = tint }
+        if let tint {
+            palette.accent = tint
+            palette.accentForeground = AppPopupColorContrast.accentForeground(for: tint)
+        }
         return PopupButtonAppearance(kind: popupKind(for: configuration.role), isPressed: configuration.isPressed) {
             configuration.label
         }
