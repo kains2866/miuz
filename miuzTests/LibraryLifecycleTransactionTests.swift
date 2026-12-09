@@ -90,18 +90,18 @@ final class LibraryLifecycleTransactionTests: XCTestCase {
         )
     }
 
-    func testInvalidLegacyRootDoesNotHideValidMuciRoot() async throws {
+    func testInvalidCandidateDoesNotHideValidDefaultRoot() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         let parent = fixture.root.appendingPathComponent("Music")
-        let legacyRoot = parent.appendingPathComponent(LibraryPaths.legacyRootDirectoryName)
+        let invalidRoot = parent.appendingPathComponent("Other Library")
         let currentRoot = parent.appendingPathComponent(LibraryPaths.rootDirectoryName)
-        _ = try fixture.makeLibrary(at: legacyRoot, mode: .referenced)
-        let invalidManifest = LibraryPaths(rootURL: legacyRoot).manifestURL
+        _ = try fixture.makeLibrary(at: invalidRoot, mode: .referenced)
+        let invalidManifest = LibraryPaths(rootURL: invalidRoot).manifestURL
         try Data("invalid".utf8).write(to: invalidManifest)
         let current = try fixture.makeLibrary(at: currentRoot, mode: .managed)
 
-        XCTAssertEqual(LibraryLocationStore.existingFactoryDefaultRoot(in: [legacyRoot, currentRoot]), currentRoot)
+        XCTAssertEqual(LibraryLocationStore.existingFactoryDefaultRoot(in: [invalidRoot, currentRoot]), currentRoot)
         let opened = try await fixture.openService.open(selectedURL: parent)
         XCTAssertEqual(opened.context.id, current.libraryID)
         XCTAssertEqual(try Data(contentsOf: invalidManifest), Data("invalid".utf8))
@@ -128,23 +128,19 @@ final class LibraryLifecycleTransactionTests: XCTestCase {
         XCTAssertTrue(LibraryStartupFailurePolicy.permitsFactoryDefaultCreation(in: MusicLibraryRegistry()))
     }
 
-    func testCreationInLegacyDefaultParentKeepsExistingLibraryUnchanged() async throws {
+    func testCreationInDefaultParentKeepsExistingLibraryUnchanged() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         let parent = fixture.root.appendingPathComponent("Music")
-        let legacyRoot = parent.appendingPathComponent(LibraryPaths.legacyRootDirectoryName)
-        let legacy = try fixture.makeLibrary(at: legacyRoot, mode: .referenced, displayName: "旧资料库")
-        let legacyPaths = LibraryPaths(rootURL: legacyRoot)
-        let manifestBefore = try Data(contentsOf: legacyPaths.manifestURL)
-        let settingsBefore = try Data(contentsOf: legacyPaths.librarySettingsURL)
-        let currentRoot = parent.appendingPathComponent(LibraryPaths.rootDirectoryName, isDirectory: true)
-        let current = try fixture.makeLibrary(at: currentRoot, mode: .managed)
-        XCTAssertEqual(LibraryLocationStore.existingFactoryDefaultRoot(in: [legacyRoot, currentRoot]), legacyRoot)
+        let defaultRoot = parent.appendingPathComponent(LibraryPaths.rootDirectoryName, isDirectory: true)
+        let existing = try fixture.makeLibrary(at: defaultRoot, mode: .referenced, displayName: "现有资料库")
+        let existingPaths = LibraryPaths(rootURL: defaultRoot)
+        let manifestBefore = try Data(contentsOf: existingPaths.manifestURL)
+        let settingsBefore = try Data(contentsOf: existingPaths.librarySettingsURL)
+        XCTAssertEqual(LibraryLocationStore.existingFactoryDefaultRoot(in: [defaultRoot]), defaultRoot)
         let adopted = try await fixture.openService.open(selectedURL: parent)
-        XCTAssertEqual(adopted.context.id, legacy.libraryID)
-        XCTAssertEqual(adopted.context.rootURL.path, legacyRoot.path)
-        let openedCurrent = try await fixture.openService.open(selectedURL: currentRoot)
-        XCTAssertEqual(openedCurrent.context.id, current.libraryID)
+        XCTAssertEqual(adopted.context.id, existing.libraryID)
+        XCTAssertEqual(adopted.context.rootURL.path, defaultRoot.path)
 
         var createdIDs: [UUID] = []
         for (name, mode) in [("古典", MusicLibraryMode.managed), ("爵士", .referenced)] {
@@ -161,14 +157,14 @@ final class LibraryLifecycleTransactionTests: XCTestCase {
         }
 
         XCTAssertEqual(Set(createdIDs).count, 2)
-        XCTAssertFalse(createdIDs.contains(legacy.libraryID))
-        XCTAssertEqual(try Data(contentsOf: legacyPaths.manifestURL), manifestBefore)
-        XCTAssertEqual(try Data(contentsOf: legacyPaths.librarySettingsURL), settingsBefore)
+        XCTAssertFalse(createdIDs.contains(existing.libraryID))
+        XCTAssertEqual(try Data(contentsOf: existingPaths.manifestURL), manifestBefore)
+        XCTAssertEqual(try Data(contentsOf: existingPaths.librarySettingsURL), settingsBefore)
         let reopened = try await fixture.openService.open(selectedURL: parent)
-        XCTAssertEqual(reopened.context.id, legacy.libraryID)
-        XCTAssertEqual(reopened.context.rootURL.path, legacyRoot.standardizedFileURL.path)
+        XCTAssertEqual(reopened.context.id, existing.libraryID)
+        XCTAssertEqual(reopened.context.rootURL.path, defaultRoot.standardizedFileURL.path)
         let registry = await fixture.registry.snapshot()
-        XCTAssertEqual(registry.libraries.count, 4)
+        XCTAssertEqual(registry.libraries.count, 3)
     }
 
     func testFirstRunCreationCanReuseDefaultParentAndNameInEitherMode() async throws {

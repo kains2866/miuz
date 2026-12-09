@@ -48,7 +48,7 @@ open kmgccc_player.xcodeproj
 
 需要实际启动 App 时运行 `./scripts/build_and_run.sh`。需要验证 Release 产物时运行 `./scripts/build_app.sh Release`。
 
-本分支停用了内置崩溃报告和匿名使用统计。通过 App 的“提交反馈”可以打开本分支的 GitHub Issues，并自行填写复现步骤。打开反馈页面时，App 不会附加诊断数据。提交内容和附件前请核对个人信息。 [提交反馈](https://github.com/kains2866/Muci/issues)
+本分支停用了内置崩溃报告和匿名使用统计。通过 App 的“提交反馈”可以打开本分支的 GitHub Issues，并自行填写复现步骤。打开反馈页面时，App 不会附加诊断数据。提交内容和附件前请核对个人信息。 [提交反馈](https://github.com/kains2866/miuz/issues)
 
 ## 提交 Pull Request
 

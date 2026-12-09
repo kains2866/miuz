@@ -150,7 +150,7 @@ final class LibraryPathsTests: XCTestCase {
 
     func testWikimediaArtistArtworkSurvivesReloadAndCanBeReplaced() throws {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("muci-wikimedia-artwork-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("miuz-wikimedia-artwork-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let paths = miuz.LibraryPaths(rootURL: root)
         let service = miuz.LocalLibraryService(

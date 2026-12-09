@@ -15,13 +15,7 @@ nonisolated enum LibraryLocationStore {
     }
 
     static var factoryDefaultRootURLs: [URL] {
-        #if DEBUG
-        if DebugLibraryIsolation.rootURL != nil { return [defaultLibraryRootURL] }
-        #endif
-        return [
-            musicDirectory.appendingPathComponent(LibraryPaths.legacyRootDirectoryName, isDirectory: true),
-            defaultLibraryRootURL
-        ]
+        [defaultLibraryRootURL]
     }
 
     static func existingFactoryDefaultRoot(in candidates: [URL]) -> URL? {

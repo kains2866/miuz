@@ -11,7 +11,7 @@ BUILD_EXTENSION_HOOK =
 // Once the fork publishes a signed appcast and packages to its GitHub Releases,
 // configure the feed and matching Sparkle Ed25519 public key. Publish only
 // full packages with inline notes (`generate_appcast --maximum-deltas 0 --embed-release-notes`).
-// UPDATE_PRIMARY_FEED_URL = https:/$()/github.com/kains2866/Muci/releases/latest/download/appcast.xml
+// UPDATE_PRIMARY_FEED_URL = https:/$()/github.com/kains2866/miuz/releases/latest/download/appcast.xml
 // PRODUCTION_UPDATE_PUBLIC_ED_KEY = REPLACE_WITH_FORK_SPARKLE_PUBLIC_KEY
 
 // To create an isolated test-channel build before production is configured,
@@ -22,8 +22,8 @@ BUILD_EXTENSION_HOOK =
 // The test key must differ from any production key.
 // The test fallback URL is optional.
 // UPDATE_RELEASE_CHANNEL = test
-// TEST_UPDATE_PRIMARY_FEED_URL = https:/$()/github.com/kains2866/Muci/releases/download/test/appcast.xml
-// TEST_UPDATE_FALLBACK_FEED_URL = https:/$()/github.com/kains2866/Muci/releases/download/test/fallback-appcast.xml
+// TEST_UPDATE_PRIMARY_FEED_URL = https:/$()/github.com/kains2866/miuz/releases/download/test/appcast.xml
+// TEST_UPDATE_FALLBACK_FEED_URL = https:/$()/github.com/kains2866/miuz/releases/download/test/fallback-appcast.xml
 // TEST_UPDATE_PUBLIC_ED_KEY = REPLACE_WITH_TEST_SPARKLE_PUBLIC_KEY
 // UPDATE_PRIMARY_FEED_URL = $(TEST_UPDATE_PRIMARY_FEED_URL)
 // UPDATE_FALLBACK_FEED_URL = $(TEST_UPDATE_FALLBACK_FEED_URL)

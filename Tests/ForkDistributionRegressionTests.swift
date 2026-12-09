@@ -7,8 +7,8 @@ struct ForkDistributionRegressionTests {
         let primaryKey = UpdateEnvironment.primaryFeedURLKey
         let fallbackKey = UpdateEnvironment.fallbackFeedURLKey
         let publicKey = UpdateEnvironment.publicKeyKey
-        let forkFeed = "https://github.com/kains2866/Muci/releases/latest/download/appcast.xml"
-        let fallbackFeed = "https://github.com/kains2866/Muci/releases/download/feed/appcast.xml"
+        let forkFeed = "https://github.com/kains2866/miuz/releases/latest/download/appcast.xml"
+        let fallbackFeed = "https://github.com/kains2866/miuz/releases/download/feed/appcast.xml"
         let signingKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
         let configured = [primaryKey: forkFeed, fallbackKey: fallbackFeed, publicKey: signingKey]
         var failures = 0
@@ -30,13 +30,13 @@ struct ForkDistributionRegressionTests {
         expect(resolve([primaryKey: forkFeed, publicKey: "not-an-ed25519-key"]) == nil, "Reject malformed signing keys")
         expect(resolve([primaryKey: forkFeed, publicKey: Data([0]).base64EncodedString()]) == nil, "Reject a decoded key with the wrong length")
 
-        let testFeed = "https://github.com/kains2866/Muci/releases/download/test/appcast.xml"
+        let testFeed = "https://github.com/kains2866/miuz/releases/download/test/appcast.xml"
         var testConfiguration = [
             UpdateEnvironment.releaseChannelKey: "test",
             UpdateEnvironment.testPrimaryFeedURLKey: testFeed,
             UpdateEnvironment.testPublicKeyKey: signingKey,
             UpdateEnvironment.bundleIdentifierKey: "com.kains.miuz.test",
-            UpdateEnvironment.displayNameKey: "Muci Test",
+            UpdateEnvironment.displayNameKey: "miuz Test",
             primaryKey: testFeed,
             publicKey: signingKey,
         ]
@@ -46,10 +46,10 @@ struct ForkDistributionRegressionTests {
         testConfiguration[UpdateEnvironment.productionPublicKeyKey] = signingKey
         expect(resolve(testConfiguration) == nil, "Reject reuse when a production signing key exists")
 
-        expect(ForkProjectLinks.issues.absoluteString == "https://github.com/kains2866/Muci/issues", "Feedback opens the forum without diagnostic parameters")
-        expect(ForkProjectLinks.releases.absoluteString == "https://github.com/kains2866/Muci/releases", "Manual updates can open fork Releases")
-        let forkPackage = URL(string: "https://github.com/kains2866/Muci/releases/download/v2.5.1/Muci.dmg")
-        let forkDelta = URL(string: "https://github.com/kains2866/Muci/releases/download/v2.5.1/Muci.delta")
+        expect(ForkProjectLinks.issues.absoluteString == "https://github.com/kains2866/miuz/issues", "Feedback opens the forum without diagnostic parameters")
+        expect(ForkProjectLinks.releases.absoluteString == "https://github.com/kains2866/miuz/releases", "Manual updates can open fork Releases")
+        let forkPackage = URL(string: "https://github.com/kains2866/miuz/releases/download/v2.5.1/miuz.dmg")
+        let forkDelta = URL(string: "https://github.com/kains2866/miuz/releases/download/v2.5.1/miuz.delta")
         let upstreamPackage = URL(string: "https://github.com/kmgcc/Muci/releases/download/v2.5.1/Muci.dmg")
         expect(ForkProjectLinks.isFullUpdateAsset(forkPackage, isDelta: false), "Accept a full fork update package")
         expect(!ForkProjectLinks.isFullUpdateAsset(forkDelta, isDelta: true), "Reject a selected fork delta with an unchecked full fallback")
@@ -59,9 +59,9 @@ struct ForkDistributionRegressionTests {
             "https://player.kmgccc.cn/api/v1/updates/muci/appcast.xml",
             "https://kmgcc.github.io/Muci/appcast.xml",
             "https://github.com/kmgcc/Muci/releases/latest/download/appcast.xml",
-            "https://github.com/kains2866/Muci/../Other/releases/latest/download/appcast.xml",
+            "https://github.com/kains2866/miuz/../Other/releases/latest/download/appcast.xml",
             "\(forkFeed)?redirect=elsewhere",
-            "https://github.com:444/kains2866/Muci/releases/latest/download/appcast.xml",
+            "https://github.com:444/kains2866/miuz/releases/latest/download/appcast.xml",
         ] {
             var primary = configured
             primary[primaryKey] = foreignFeed

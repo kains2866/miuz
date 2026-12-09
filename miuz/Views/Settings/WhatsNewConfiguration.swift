@@ -53,17 +53,17 @@ enum WhatsNewConfiguration {
     /// The current What's New content. Display version is separate from the build gate.
     static let current = WhatsNew(
         version: WhatsNewConfig.whatsNewVersion,
-        title: "Muci 2.5.0 nymphaea",
+        title: "miuz 新特性",
         features: [
             WhatsNew.Feature(
                 image: .init(systemName: "sparkles", foregroundColor: .blue),
-                title: "播放器更名为 Muci",
-                subtitle: "版本代号 nymphaea，还有全新的 App 图标。之后在spotlight搜索“muci”即可使用。"
+                title: "全新独立品牌 miuz",
+                subtitle: "轻量化应用体积与全新图标，支持独立资料库与一键补全曲目元数据。"
             ),
             WhatsNew.Feature(
-                image: .init(systemName: "textformat.size", foregroundColor: .pink),
-                title: "全新「字潮」全屏皮肤",
-                subtitle: "当字如潮水涌来，让心怡的音乐铺满每一片夜空。"
+                image: .init(systemName: "person.2.fill", foregroundColor: .pink),
+                title: "统一元数据与多艺人整理",
+                subtitle: "整合 QQ 音乐、网易云、MusicBrainz、Cover Art Archive 与 LRCLIB，自动识别合作艺人并提示合并别名。"
             ),
             WhatsNew.Feature(
                 image: .init(systemName: "waveform", foregroundColor: .green),
