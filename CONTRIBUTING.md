@@ -1,6 +1,6 @@
 # 参与贡献
 
-Muci 由个人维护，合并节奏和方向会受维护时间影响。改动前把问题范围收窄、把验证结果写清楚，通常比一次改动很多区域更容易审阅。
+miuz 由个人维护，合并节奏和方向会受维护时间影响。改动前把问题范围收窄、把验证结果写清楚，通常比一次改动很多区域更容易审阅。
 感谢您的贡献和支持!
 ## 开始之前
 
@@ -17,11 +17,11 @@ git switch -c your-branch-name
 ## 搭建开发环境
 
 ```sh
-git clone --recurse-submodules https://github.com/kmgcc/Muci.git
-cd Muci
+git clone --recurse-submodules https://github.com/kains2866/miuz.git
+cd miuz
 ./scripts/bootstrap.sh
 ./scripts/verify.sh
-open kmgccc_player.xcodeproj
+open miuz.xcodeproj
 ```
 
 ## 选择 Issue
@@ -79,5 +79,5 @@ UI 改动附修改前后截图。动画、全屏或歌词改动最好附短视�
 - 只提交属于本仓库的代码、文档、配置和测试。
 - 不要提交 `.build/`、DerivedData、PyInstaller 中间目录、下载归档、App bundle、密钥、用户数据或本机绝对路径。
 - 不要做与改动无关的大规模格式化、改名或文件搬迁。
-- 不要手工修改 `kmgccc_player/Resources/AMLL/` 下的生成 bundle——AMLL 源码改动应在 submodule fork 完成，再由同步脚本生成。
+- 不要手工修改 `miuz/Resources/AMLL/` 下的生成 bundle——AMLL 源码改动应在 submodule fork 完成，再由同步脚本生成。
 - QQ Music API 只能经 bundled helper 使用，不要在 Swift 中直接调用第三方 API。
