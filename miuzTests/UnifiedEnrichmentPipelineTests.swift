@@ -148,4 +148,116 @@ final class UnifiedEnrichmentPipelineTests: XCTestCase {
         XCTAssertEqual(jaySuggestion.aliasCanonicalName, "jay chou")
         XCTAssertEqual(jaySuggestion.reason, .foreignNameMatch)
     }
+
+    func testArtistAliasDetectorSkipsSupersededCredits() {
+        var superseded = makeArtist(
+            canonicalName: "g-dragon",
+            displayName: "G-DRAGON",
+            qqMusicSingerMid: "000t2G2K123456",
+            trackCount: 3
+        )
+        superseded.isSupersededCredit = true
+        let active = makeArtist(
+            canonicalName: "权志龙",
+            displayName: "权志龙",
+            foreignName: "G-DRAGON",
+            qqMusicSingerMid: "000t2G2K123456",
+            trackCount: 12
+        )
+
+        XCTAssertTrue(ArtistAliasDetector.detectSuggestions(in: [active, superseded]).isEmpty)
+    }
+
+    func testMergedArtistPayloadPreservesPrimaryAndBackfillsMissingMetadataFromAlias() {
+        var primary = makeArtist(
+            canonicalName: "权志龙",
+            displayName: "权志龙",
+            foreignName: "",
+            qqMusicSingerMid: nil,
+            trackCount: 12
+        )
+        primary.description = "Primary bio"
+        primary.genreTags = ["K-Pop"]
+
+        var alias = makeArtist(
+            canonicalName: "g-dragon",
+            displayName: "G-DRAGON",
+            foreignName: "",
+            qqMusicSingerMid: "000t2G2K123456",
+            trackCount: 3
+        )
+        alias.description = "Alias bio"
+        alias.region = "Korea"
+        alias.artworkFileName = "artist.jpg"
+        alias.artworkData = Data([0xAA, 0xBB])
+
+        let merged = ArtistAliasDetector.mergedArtistPayload(primary: primary, alias: alias)
+        XCTAssertEqual(merged.id, primary.id)
+        XCTAssertEqual(merged.canonicalName, "权志龙")
+        XCTAssertEqual(merged.displayName, "权志龙")
+        XCTAssertEqual(merged.description, "Primary bio")
+        XCTAssertEqual(merged.genreTags, ["K-Pop"])
+        XCTAssertEqual(merged.region, "Korea")
+        XCTAssertEqual(merged.foreignName, "G-DRAGON")
+        XCTAssertEqual(merged.qqMusicSingerMid, "000t2G2K123456")
+        XCTAssertEqual(merged.artworkFileName, "artist.jpg")
+        XCTAssertEqual(merged.artworkData, Data([0xAA, 0xBB]))
+    }
+
+    func testLibraryViewModelMergeArtistAliasMergesEntriesAndPreservesAllArtistsSelection() async throws {
+        let primary = makeArtist(
+            canonicalName: "权志龙",
+            displayName: "权志龙",
+            foreignName: "G-DRAGON",
+            qqMusicSingerMid: "000t2G2K123456",
+            trackCount: 12
+        )
+        let alias = makeArtist(
+            canonicalName: "g-dragon",
+            displayName: "G-DRAGON",
+            qqMusicSingerMid: "000t2G2K123456",
+            trackCount: 3
+        )
+
+        let repository = StubLibraryRepository()
+        repository.stubbedArtistEntries = [primary, alias]
+        let viewModel = LibraryViewModel.preview(repository: repository)
+        viewModel.currentSelection = .allArtists
+
+        let suggestion = try XCTUnwrap(ArtistAliasDetector.detectSuggestions(in: [primary, alias]).first)
+        let merged = await viewModel.mergeArtistAlias(suggestion)
+
+        XCTAssertTrue(merged)
+        XCTAssertEqual(repository.appliedArtistEdits.count, 1)
+        XCTAssertEqual(repository.appliedArtistEdits[0].original.id, alias.id)
+        XCTAssertEqual(repository.appliedArtistEdits[0].updated.displayName, "权志龙")
+        XCTAssertEqual(repository.appliedArtistEdits[0].updated.canonicalName, "权志龙")
+        XCTAssertEqual(viewModel.currentSelection, .allArtists)
+        XCTAssertEqual(viewModel.artistEntries.map(\.canonicalName), ["权志龙"])
+    }
+
+    func testLibraryViewModelMergeArtistAliasRedirectsWhenViewingAliasArtist() async throws {
+        let primary = makeArtist(
+            canonicalName: "周杰伦",
+            displayName: "周杰伦",
+            foreignName: "Jay Chou",
+            trackCount: 20
+        )
+        let alias = makeArtist(
+            canonicalName: "jay chou",
+            displayName: "Jay Chou",
+            trackCount: 2
+        )
+
+        let repository = StubLibraryRepository()
+        repository.stubbedArtistEntries = [primary, alias]
+        let viewModel = LibraryViewModel.preview(repository: repository)
+        viewModel.currentSelection = .artist(alias.canonicalName)
+
+        let suggestion = try XCTUnwrap(ArtistAliasDetector.detectSuggestions(in: [primary, alias]).first)
+        let merged = await viewModel.mergeArtistAlias(suggestion)
+
+        XCTAssertTrue(merged)
+        XCTAssertEqual(viewModel.currentSelection, .artist(primary.canonicalName))
+    }
 }

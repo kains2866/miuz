@@ -18,6 +18,8 @@ final class StubLibraryRepository: LibraryRepositoryProtocol {
     private var playlists: [Playlist] = []
     private var allTracks: [Track] = []
     private var changeHandler: LibraryRepositoryChangeHandler?
+    var stubbedArtistEntries: [ArtistEntry] = []
+    private(set) var appliedArtistEdits: [(original: ArtistEntry, updated: ArtistEntry)] = []
 
     init() {
         setupFakeData()
@@ -328,11 +330,19 @@ final class StubLibraryRepository: LibraryRepositoryProtocol {
         // No-op for stub
     }
 
-    func fetchArtistEntries() async -> [ArtistEntry] { [] }
+    func fetchArtistEntries() async -> [ArtistEntry] { stubbedArtistEntries }
     func fetchAlbumEntries() async -> [AlbumEntry] { [] }
     func updateArtistEntry(_ entry: ArtistEntry) async throws -> ArtistEntry { entry }
     func updateAlbumEntry(_ entry: AlbumEntry) async throws -> AlbumEntry { entry }
-    func applyArtistEdits(original _: ArtistEntry, updated _: ArtistEntry) async throws {}
+    func applyArtistEdits(original: ArtistEntry, updated: ArtistEntry) async throws {
+        appliedArtistEdits.append((original: original, updated: updated))
+        stubbedArtistEntries.removeAll { $0.id == original.id }
+        if let idx = stubbedArtistEntries.firstIndex(where: { $0.canonicalName == updated.canonicalName }) {
+            stubbedArtistEntries[idx] = updated
+        } else {
+            stubbedArtistEntries.append(updated)
+        }
+    }
     func applyAlbumEdits(original _: AlbumEntry, updated _: AlbumEntry) async throws {}
     func deleteArtist(_ entry: ArtistEntry) async throws {}
     func deleteAlbum(_ entry: AlbumEntry) async throws {}

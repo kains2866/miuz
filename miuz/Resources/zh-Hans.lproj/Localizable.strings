@@ -347,3 +347,12 @@
 "batch_completion.unmatched" = "未匹配 %lld 首";
 "batch_completion.ambiguous" = "匹配不确定 %lld 首";
 "batch_completion.failed" = "查询失败 %lld 首";
+"artists.alias_merge.banner_title" = "发现 %d 组疑似重复艺人";
+"artists.alias_merge.dismiss_all" = "忽略全部";
+"artists.alias_merge.dismiss" = "忽略";
+"artists.alias_merge.merge" = "合并";
+"artists.alias_merge.reason.shared_catalog_id" = "同源艺人 ID";
+"artists.alias_merge.reason.foreign_name" = "别名匹配";
+"artists.alias_merge.track_summary" = "%1$@ · %2$d 首 → %3$d 首";
+"artists.alias_merge.confirm_title" = "合并艺人？";
+"artists.alias_merge.confirm_message" = "将把“%1$@”的 %2$d 首歌曲与关联专辑合并到“%3$@”。\n重复艺人条目会被移除，主艺人的资料与曲目会保留。";

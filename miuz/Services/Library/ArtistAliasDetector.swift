@@ -29,7 +29,8 @@ nonisolated enum ArtistAliasDetector {
     /// The artist with more tracks (or manual edits, then lexicographically first canonical name)
     /// is suggested as the primary target.
     static func detectSuggestions(in artists: [ArtistEntry]) -> [ArtistAliasMergeSuggestion] {
-        guard artists.count > 1 else { return [] }
+        let activeArtists = artists.filter { !$0.isSupersededCredit }
+        guard activeArtists.count > 1 else { return [] }
 
         var suggestions: [ArtistAliasMergeSuggestion] = []
         var seenPairs = Set<String>()
@@ -56,7 +57,7 @@ nonisolated enum ArtistAliasDetector {
 
         // 1. Shared qqMusicSingerMid (highest confidence: exact external entity identity).
         var bySingerMid: [String: [ArtistEntry]] = [:]
-        for artist in artists {
+        for artist in activeArtists {
             let mid = artist.qqMusicSingerMid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !mid.isEmpty else { continue }
             bySingerMid[mid, default: []].append(artist)
@@ -71,7 +72,7 @@ nonisolated enum ArtistAliasDetector {
 
         // 2. Normalized foreignName cross-match (e.g. "权志龙" foreignName="G-DRAGON" <-> "G-DRAGON").
         var byNormalizedKey: [String: ArtistEntry] = [:]
-        for artist in artists {
+        for artist in activeArtists {
             let key = LibraryNormalization.normalizeArtist(artist.displayName)
             if !key.isEmpty, byNormalizedKey[key] == nil {
                 byNormalizedKey[key] = artist
@@ -81,7 +82,7 @@ nonisolated enum ArtistAliasDetector {
                 byNormalizedKey[canonical] = artist
             }
         }
-        for artist in artists {
+        for artist in activeArtists {
             let foreign = artist.foreignName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !foreign.isEmpty else { continue }
             let foreignKey = LibraryNormalization.normalizeArtist(foreign)
@@ -91,6 +92,51 @@ nonisolated enum ArtistAliasDetector {
         }
 
         return suggestions.sorted { $0.id < $1.id }
+    }
+
+    /// Builds the target `ArtistEntry` payload when merging `alias` into `primary`.
+    /// Preserves all populated fields on `primary` and backfills missing metadata/artwork from `alias`.
+    @MainActor
+    static func mergedArtistPayload(primary: ArtistEntry, alias: ArtistEntry) -> ArtistEntry {
+        let primaryHasArtwork = primary.artworkFileName != nil || (primary.artworkData?.isEmpty == false)
+        let artworkSource = primaryHasArtwork ? primary : alias
+        let trimmedPrimaryMid = primary.qqMusicSingerMid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmedAliasMid = alias.qqMusicSingerMid?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let mergedSingerMid = !trimmedPrimaryMid.isEmpty
+            ? primary.qqMusicSingerMid
+            : (!trimmedAliasMid.isEmpty ? alias.qqMusicSingerMid : nil)
+
+        var merged = primary
+        merged.artworkFileName = artworkSource.artworkFileName
+        merged.artworkFileURL = artworkSource.artworkFileURL
+        merged.artworkData = artworkSource.artworkData
+        merged.artworkAttribution = artworkSource.artworkAttribution
+        if merged.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            merged.description = alias.description
+        }
+        if merged.genreTags.isEmpty {
+            merged.genreTags = alias.genreTags
+        }
+        if merged.region.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            merged.region = alias.region
+        }
+        if merged.foreignName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let aliasForeign = alias.foreignName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !aliasForeign.isEmpty {
+                merged.foreignName = aliasForeign
+            } else if LibraryNormalization.normalizeArtist(alias.displayName) != primary.canonicalName {
+                merged.foreignName = alias.displayName
+            }
+        }
+        merged.qqMusicSingerMid = mergedSingerMid
+        if merged.metadataSource == nil {
+            merged.metadataSource = alias.metadataSource
+            merged.metadataFetchedAt = alias.metadataFetchedAt
+            merged.metadataConfidence = alias.metadataConfidence
+        }
+        merged.createdAt = min(primary.createdAt, alias.createdAt)
+        merged.updatedAt = Date()
+        return merged.preservingManualMetadata(from: [primary, alias])
     }
 
     private static func pickPrimary(_ a: ArtistEntry, _ b: ArtistEntry) -> (ArtistEntry, ArtistEntry) {
