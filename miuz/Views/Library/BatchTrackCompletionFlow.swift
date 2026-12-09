@@ -53,6 +53,7 @@ struct BatchTrackCompletionFlow: View {
             subtitle: String(localized: "batch_completion.selection", defaultValue: "已选 \(tracks.count) 首歌曲"),
             systemImage: "wand.and.sparkles",
             iconColor: themeStore.accentColor,
+            rendersSurface: false,
             onClose: onRequestClose
         ) {
             VStack(alignment: .leading, spacing: 12) {

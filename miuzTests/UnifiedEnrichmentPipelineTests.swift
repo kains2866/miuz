@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import XCTest
 @testable import miuz
@@ -259,5 +260,38 @@ final class UnifiedEnrichmentPipelineTests: XCTestCase {
 
         XCTAssertTrue(merged)
         XCTAssertEqual(viewModel.currentSelection, .artist(primary.canonicalName))
+    }
+
+    // MARK: - Popup Contrast & TTML Lyrics Preview
+
+    func testAppPopupColorContrastSelectsDarkForegroundForLightAccentsAndWhiteForDarkAccents() {
+        let lightGold = NSColor(srgbRed: 0.89, green: 0.77, blue: 0.58, alpha: 1.0)
+        let darkNavy = NSColor(srgbRed: 0.11, green: 0.24, blue: 0.55, alpha: 1.0)
+
+        let lightForeground = NSColor(AppPopupColorContrast.accentForeground(for: lightGold))
+            .usingColorSpace(.sRGB)
+        let darkForeground = NSColor(AppPopupColorContrast.accentForeground(for: darkNavy))
+            .usingColorSpace(.sRGB)
+
+        XCTAssertLessThan(lightForeground?.redComponent ?? 1.0, 0.2)
+        XCTAssertGreaterThan(darkForeground?.redComponent ?? 0.0, 0.9)
+    }
+
+    func testTrackInfoLyricsFormatterExtractsReadableLinesFromTTMLAndIgnoresPlainLRC() {
+        let ttml = """
+        <tt xmlns="http://www.w3.org/ns/ttml">
+          <head><metadata><amll:meta key="musicName" value="Test"/></metadata></head>
+          <body><div>
+            <p begin="00:01.00" end="00:04.00"><span>Baby,</span> <span>Don&apos;t Cry</span></p>
+            <p begin="00:05.00" end="00:08.00">人鱼的眼泪 &amp; 星光</p>
+          </div></body>
+        </tt>
+        """
+        XCTAssertEqual(
+            TrackInfoLyricsFormatter.readableTTMLPreview(from: ttml),
+            "Baby, Don't Cry\n人鱼的眼泪 & 星光"
+        )
+        XCTAssertNil(TrackInfoLyricsFormatter.readableTTMLPreview(from: "[00:01.00]Plain LRC line"))
+        XCTAssertEqual(TrackInfoEditorLayout.scrollGutter, 0)
     }
 }

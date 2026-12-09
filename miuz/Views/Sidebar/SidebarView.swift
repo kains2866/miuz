@@ -1643,12 +1643,12 @@ private struct SidebarEnrichmentCompletionNotice: View {
         // narrow to fit icon + title + action + close on one line.
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: summary.failedCount > 0 ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(summary.failedCount > 0 ? Color.orange : Color.green)
+                Image(systemName: summary.failedCount > 0 ? "exclamationmark.circle" : "checkmark.circle")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(themeStore.accentColor)
 
                 Text(summary.failedCount > 0 ? "部分内容待补全" : "歌曲信息补全完毕")
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -1681,11 +1681,11 @@ private struct SidebarEnrichmentCompletionNotice: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill((summary.failedCount > 0 ? Color.orange : Color.green).opacity(0.08))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.05))
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -2028,9 +2028,9 @@ private struct SidebarNoticeView: View {
 
     private var symbolName: String {
         switch notice.style {
-        case .success: "checkmark.circle.fill"
-        case .info: "info.circle.fill"
-        case .warning: "exclamationmark.triangle.fill"
+        case .success: "checkmark.circle"
+        case .info: "info.circle"
+        case .warning: "exclamationmark.circle"
         }
     }
 
@@ -2038,11 +2038,11 @@ private struct SidebarNoticeView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: symbolName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(notice.style == .warning ? Color.orange : themeStore.accentColor)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(themeStore.accentColor)
 
                 Text(notice.message)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -2067,21 +2067,19 @@ private struct SidebarNoticeView: View {
 
                     Button(actionTitle, action: onAction)
                         .buttonStyle(
-                            notice.style == .warning
-                                ? SidebarNoticeCapsuleButtonStyle(fillColor: Color.orange, labelColor: .white)
-                                : SidebarNoticeCapsuleButtonStyle(
-                                    accentColor: themeStore.accentColor,
-                                    accentNSColor: themeStore.accentNSColor
-                                )
+                            SidebarNoticeCapsuleButtonStyle(
+                                accentColor: themeStore.accentColor,
+                                accentNSColor: themeStore.accentNSColor
+                            )
                         )
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.055))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.05))
         )
     }
 }
@@ -2096,12 +2094,12 @@ private struct SidebarUpdateCompletedView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.green)
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(themeStore.accentColor)
 
                 Text("更新成功")
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
                     .lineLimit(1)
 
@@ -2135,11 +2133,11 @@ private struct SidebarUpdateCompletedView: View {
                     .help("查看更新日志")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.green.opacity(0.08))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.05))
         )
     }
 }
@@ -2230,46 +2228,55 @@ private struct SidebarUpdateReadyView: View {
                     )
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.055))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.05))
         )
     }
 }
 
 private struct SidebarNoticeCapsuleButtonStyle: ButtonStyle {
-    let fillColor: Color
-    let labelColor: Color
+    let tintColor: Color
 
-    init(fillColor: Color, labelColor: Color) {
-        self.fillColor = fillColor
-        self.labelColor = labelColor
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(fillColor: Color, labelColor _: Color) {
+        self.tintColor = fillColor
     }
 
-    init(accentColor: Color, accentNSColor: NSColor) {
-        self.fillColor = accentColor
-        let rgb = accentNSColor.usingColorSpace(.deviceRGB) ?? accentNSColor
-        let luminance =
-            0.2126 * rgb.redComponent
-            + 0.7152 * rgb.greenComponent
-            + 0.0722 * rgb.blueComponent
-        self.labelColor = luminance > 0.56 ? Color.black.opacity(0.82) : Color.white.opacity(0.95)
+    init(accentColor: Color, accentNSColor _: NSColor) {
+        self.tintColor = accentColor
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(labelColor)
+        let label = configuration.label
+            .font(.caption.weight(.medium))
+            .foregroundStyle(tintColor)
             .padding(.horizontal, 10)
-            .padding(.vertical, 3)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(fillColor)
-            )
+            .padding(.vertical, 3.5)
+            .contentShape(Capsule(style: .continuous))
+
+        return surface(label)
             .opacity(configuration.isPressed ? 0.72 : 1)
             .contentShape(Capsule(style: .continuous))
+    }
+
+    @ViewBuilder
+    private func surface<LabelView: View>(_ label: LabelView) -> some View {
+        if reduceTransparency {
+            label.background(
+                Capsule(style: .continuous)
+                    .fill(tintColor.opacity(0.14))
+            )
+        } else {
+            label.glassEffect(
+                .clear.tint(tintColor.opacity(0.16)).interactive(!reduceMotion),
+                in: Capsule(style: .continuous)
+            )
+        }
     }
 }
 
@@ -2438,11 +2445,11 @@ private struct SidebarTaskProgressView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.055))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.05))
         )
     }
 

@@ -46,7 +46,7 @@ private struct ArtworkRenovationDialog: View {
     var body: some View {
         SettingsTaskDialog(
             title: "资料库封面翻新", subtitle: status, systemImage: "photo.badge.arrow.down",
-            iconColor: themeStore.accentColor, onClose: onClose
+            iconColor: themeStore.accentColor, rendersSurface: false, onClose: onClose
         ) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("旧版本的部分问题可能降低了歌曲封面的画质。正在联网重新查找封面，为资料库换回更清晰的图片。")

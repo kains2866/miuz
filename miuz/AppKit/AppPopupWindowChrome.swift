@@ -13,6 +13,8 @@ enum AppPopupWindowChrome {
         )
         panel.title = title
         panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         return panel
@@ -46,6 +48,7 @@ enum AppPopupWindowChrome {
         )
         window.title = title
         window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.contentMinSize = NSSize(width: 1000, height: 640)
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]

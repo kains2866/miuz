@@ -354,7 +354,12 @@ private struct BatchImportProgressDialogView: View {
     let onCancel: () -> Void
 
     var body: some View {
-        AppPopupFrame(title: viewModel.stage.title, systemImage: "arrow.down.circle", showsFooter: false) {
+        AppPopupFrame(
+            title: viewModel.stage.title,
+            systemImage: "arrow.down.circle",
+            showsFooter: false,
+            rendersSurface: false
+        ) {
             VStack(alignment: .leading, spacing: AppPopupStyle().sectionSpacing) {
                 HStack {
                     ProgressView(value: viewModel.progress)

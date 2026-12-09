@@ -310,9 +310,9 @@ final class UIStateViewModel {
     }
 
     private func updateAlbumOrderingNotice() {
-        guard !albumOrderingFailures.isEmpty else { dismissSidebarNotice(tag: .albumOrdering); return }
-        showSidebarNotice("\(albumOrderingFailures.count) 张专辑的曲序待整理", style: .info,
-            actionTitle: "查看详情", destination: .albumOrderingFailures, isSticky: true, tag: .albumOrdering)
+        // Background album track-order lookups degrade silently to file metadata when an
+        // online match is unavailable, avoiding sticky sidebar interruptions.
+        dismissSidebarNotice(tag: .albumOrdering)
     }
 
     func showSidebarNotice(

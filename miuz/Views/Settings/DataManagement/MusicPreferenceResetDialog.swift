@@ -215,6 +215,7 @@ private struct MusicPreferenceResetDialogView: View {
             systemImage: headerIconName,
             iconColor: headerIconColor,
             floatsActions: viewModel.stage == .running || viewModel.stage == .result,
+            rendersSurface: false,
             onClose: viewModel.stage == .running ? nil : (viewModel.stage == .result ? onCloseResult : onCancel)
         ) {
             contentView

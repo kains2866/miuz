@@ -318,29 +318,27 @@ final class AudioProgramSupportTests: XCTestCase {
     }
 
     @MainActor
-    func testAlbumOrderingFailuresUseOneActionableSidebarNotice() {
+    func testAlbumOrderingFailuresDegradeSilentlyWithoutSidebarNotice() {
         let state = UIStateViewModel()
         defer { state.resetLibraryNotices() }
         let failures = ["first", "second"].map {
             AlbumOrderingFailure(albumKey: $0, albumTitle: $0, artist: "艺人",
-                reason: .albumNotFound, detail: "专辑曲序待整理")
+                reason: .albumNotFound, detail: "未在网络上找到这张专辑")
         }
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: failures))
-        XCTAssertEqual(state.sidebarNotice?.tag, .albumOrdering)
-        XCTAssertEqual(state.sidebarNotice?.destination, .albumOrderingFailures)
-        XCTAssertEqual(state.sidebarNotice?.message, "2 张专辑的曲序待整理")
-        XCTAssertEqual(state.sidebarNotice?.isSticky, true)
+        XCTAssertEqual(state.albumOrderingFailures.count, 2)
+        XCTAssertNil(state.sidebarNotice)
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: [failures[0]]))
         XCTAssertEqual(state.albumOrderingFailures.count, 2)
         state.removeAlbumOrderingFailure(albumKey: "first")
-        XCTAssertEqual(state.sidebarNotice?.message, "1 张专辑的曲序待整理")
+        XCTAssertEqual(state.albumOrderingFailures.count, 1)
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(updatedAlbumKeys: ["second"]))
         XCTAssertTrue(state.albumOrderingFailures.isEmpty)
         XCTAssertNil(state.sidebarNotice)
     }
 
     @MainActor
-    func testAlbumOrderingNoticeKeepsConcurrentLibraryWarnings() {
+    func testAlbumOrderingFailuresDoNotDisturbConcurrentLibraryWarnings() {
         let state = UIStateViewModel()
         defer { state.resetLibraryNotices() }
         state.showSidebarNotice("发现可分轨的整轨音频", style: .warning,
@@ -350,11 +348,10 @@ final class AudioProgramSupportTests: XCTestCase {
             reason: .requestFailed, detail: "专辑查询失败")
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: [failure]))
         XCTAssertEqual(state.sidebarNotice?.tag, .audioPrograms)
-        state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: [failure]))
         state.dismissSidebarNotice(tag: .audioPrograms)
-        XCTAssertEqual(state.sidebarNotice?.tag, .albumOrdering)
-        state.clearAlbumOrderingFailures()
         XCTAssertNil(state.sidebarNotice)
+        state.clearAlbumOrderingFailures()
+        XCTAssertTrue(state.albumOrderingFailures.isEmpty)
     }
 
     @MainActor
