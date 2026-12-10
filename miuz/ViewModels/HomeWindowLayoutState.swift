@@ -105,12 +105,29 @@ final class HomeWindowLayoutState {
         )
     }
 
+    /// Backing storage for tracked properties. Write-side mutators compare and
+    /// update these directly (publishing mutations via `withMutation`) so that
+    /// calling setters from AppKit's `viewDidLayout()` / `splitViewDidResizeSubviews`
+    /// never registers Observation read dependencies on the calling `NSView`
+    /// under macOS 26+ automatic AppKit observation tracking.
+    @ObservationIgnored
+    private var _geometry: Geometry = .empty
+
     /// Live window + center-pane geometry in window-content coordinates.
-    private(set) var geometry: Geometry = .empty
+    var geometry: Geometry {
+        access(keyPath: \.geometry)
+        return _geometry
+    }
+
+    @ObservationIgnored
+    private var _discreteSnapshot: DiscreteSnapshot = .empty
 
     /// Sidebar toggles publish on each native animation frame. Ordinary
     /// window resizes and divider drags continue to coalesce updates.
-    private(set) var discreteSnapshot: DiscreteSnapshot = .empty
+    var discreteSnapshot: DiscreteSnapshot {
+        access(keyPath: \.discreteSnapshot)
+        return _discreteSnapshot
+    }
 
     /// Continuous-geometry pipe for AppKit/CALayer consumers (e.g. the Home
     /// ambient shape layer host). Bypasses SwiftUI observation so live resize
@@ -155,8 +172,10 @@ final class HomeWindowLayoutState {
     private func updateGeometry(
         _ next: Geometry, commitDiscreteImmediately: Bool = false, preserveLayoutMode: Bool = false
     ) {
-        if next != geometry {
-            geometry = next
+        if next != _geometry {
+            withMutation(keyPath: \.geometry) {
+                _geometry = next
+            }
             geometryPublisher.send(next)
             if !commitDiscreteImmediately {
                 scheduleDiscreteSnapshotCommit(target: Self.makeDiscreteSnapshot(from: next))
@@ -170,18 +189,20 @@ final class HomeWindowLayoutState {
     /// First valid layout commits immediately. Subsequent changes wait for
     /// the geometry to settle unless the split controller requests a live update.
     private func scheduleDiscreteSnapshotCommit(target: DiscreteSnapshot) {
-        if target == discreteSnapshot {
+        if target == _discreteSnapshot {
             discreteSnapshotCommitWorkItem?.cancel()
             discreteSnapshotCommitWorkItem = nil
             pendingDiscreteSnapshot = nil
             return
         }
 
-        if !discreteSnapshot.hasValidLayout {
+        if !_discreteSnapshot.hasValidLayout {
             discreteSnapshotCommitWorkItem?.cancel()
             discreteSnapshotCommitWorkItem = nil
             pendingDiscreteSnapshot = nil
-            discreteSnapshot = target
+            withMutation(keyPath: \.discreteSnapshot) {
+                _discreteSnapshot = target
+            }
             return
         }
 
@@ -193,8 +214,10 @@ final class HomeWindowLayoutState {
             let pending = self.pendingDiscreteSnapshot
             self.pendingDiscreteSnapshot = nil
             self.discreteSnapshotCommitWorkItem = nil
-            guard let pending, pending != self.discreteSnapshot else { return }
-            self.discreteSnapshot = pending
+            guard let pending, pending != self._discreteSnapshot else { return }
+            self.withMutation(keyPath: \.discreteSnapshot) {
+                self._discreteSnapshot = pending
+            }
         }
         discreteSnapshotCommitWorkItem = workItem
         DispatchQueue.main.asyncAfter(
@@ -208,29 +231,49 @@ final class HomeWindowLayoutState {
         discreteSnapshotCommitWorkItem = nil
         pendingDiscreteSnapshot = nil
 
-        var next = Self.makeDiscreteSnapshot(from: geometry)
-        if preserveLayoutMode, next.hasValidLayout, discreteSnapshot.hasValidLayout {
-            next.mode = discreteSnapshot.mode
+        var next = Self.makeDiscreteSnapshot(from: _geometry)
+        if preserveLayoutMode, next.hasValidLayout, _discreteSnapshot.hasValidLayout {
+            next.mode = _discreteSnapshot.mode
         }
-        guard next != discreteSnapshot else { return }
-        discreteSnapshot = next
+        guard next != _discreteSnapshot else { return }
+        withMutation(keyPath: \.discreteSnapshot) {
+            _discreteSnapshot = next
+        }
     }
+
+    @ObservationIgnored
+    private var _isHomeMode: Bool = false
 
     /// True when the active library selection is `.home` and content mode is
     /// `.library`. This records navigation state only; AppKit hit-test
     /// routing must also check `allowsHomeInteraction` so modal/fullscreen
     /// surfaces can sit above Home without being bypassed.
-    var isHomeMode: Bool = false
+    var isHomeMode: Bool {
+        access(keyPath: \.isHomeMode)
+        return _isHomeMode
+    }
+
+    @ObservationIgnored
+    private var _isEmbeddedFullscreenActive: Bool = false
 
     /// True while the fullscreen player is hosted inside the main window's
     /// center pane. During this mode the full-window Home host may still exist
     /// in the AppKit hierarchy for background/sampling purposes, but it must
     /// not receive or be routed any mouse events.
-    var isEmbeddedFullscreenActive: Bool = false
+    var isEmbeddedFullscreenActive: Bool {
+        access(keyPath: \.isEmbeddedFullscreenActive)
+        return _isEmbeddedFullscreenActive
+    }
+
+    @ObservationIgnored
+    private var _isHomeSearchActive: Bool = false
 
     /// True while the Home toolbar search field has text and the center pane
     /// is showing all-song search results instead of routing events to Home.
-    var isHomeSearchActive: Bool = false
+    var isHomeSearchActive: Bool {
+        access(keyPath: \.isHomeSearchActive)
+        return _isHomeSearchActive
+    }
 
     var allowsHomeInteraction: Bool {
         isHomeMode && !isEmbeddedFullscreenActive && !isHomeSearchActive
@@ -238,6 +281,9 @@ final class HomeWindowLayoutState {
 
     @ObservationIgnored
     var onHomeModeChange: ((Bool) -> Void)?
+
+    @ObservationIgnored
+    private var _miniPlayerFrameInWindow: CGRect = .zero
 
     /// Live frame of the Mini Player view in SwiftUI `.global` coordinates
     /// (top-left origin, matching the topmost `NSHostingView`'s bounds).
@@ -250,7 +296,10 @@ final class HomeWindowLayoutState {
     /// AppKit consumers must y-flip when comparing against window-content
     /// coordinates whose origin is bottom-left (i.e.
     /// `appkit_y = boundsHeight - swiftUI_maxY`).
-    var miniPlayerFrameInWindow: CGRect = .zero
+    var miniPlayerFrameInWindow: CGRect {
+        access(keyPath: \.miniPlayerFrameInWindow)
+        return _miniPlayerFrameInWindow
+    }
 
     private let layoutEpsilon: CGFloat = 1.5
     private let miniPlayerFrameEpsilon: CGFloat = 1
@@ -263,10 +312,10 @@ final class HomeWindowLayoutState {
             height: quantize(size.height, step: layoutEpsilon)
         )
         guard
-            abs(geometry.windowWidth - quantizedSize.width) >= layoutEpsilon
-                || abs(geometry.windowHeight - quantizedSize.height) >= layoutEpsilon
+            abs(_geometry.windowWidth - quantizedSize.width) >= layoutEpsilon
+                || abs(_geometry.windowHeight - quantizedSize.height) >= layoutEpsilon
         else { return }
-        var next = geometry
+        var next = _geometry
         next.windowWidth = quantizedSize.width
         next.windowHeight = quantizedSize.height
         updateGeometry(next)
@@ -307,12 +356,12 @@ final class HomeWindowLayoutState {
         let minY = quantize(rect.minY, step: layoutEpsilon)
         let maxY = quantize(rect.maxY, step: layoutEpsilon)
         guard
-            abs(geometry.centerMinXInWindow - minX) >= layoutEpsilon
-                || abs(geometry.centerMaxXInWindow - maxX) >= layoutEpsilon
-                || abs(geometry.centerMinYInWindow - minY) >= layoutEpsilon
-                || abs(geometry.centerMaxYInWindow - maxY) >= layoutEpsilon
+            abs(_geometry.centerMinXInWindow - minX) >= layoutEpsilon
+                || abs(_geometry.centerMaxXInWindow - maxX) >= layoutEpsilon
+                || abs(_geometry.centerMinYInWindow - minY) >= layoutEpsilon
+                || abs(_geometry.centerMaxYInWindow - maxY) >= layoutEpsilon
         else { return }
-        var next = geometry
+        var next = _geometry
         next.centerMinXInWindow = minX
         next.centerMaxXInWindow = maxX
         next.centerMinYInWindow = minY
@@ -321,8 +370,10 @@ final class HomeWindowLayoutState {
     }
 
     func setHomeMode(_ active: Bool) {
-        guard isHomeMode != active else { return }
-        isHomeMode = active
+        guard _isHomeMode != active else { return }
+        withMutation(keyPath: \.isHomeMode) {
+            _isHomeMode = active
+        }
         onHomeModeChange?(active)
         if !active {
             // Keep the bounded Home artwork caches for the return transition.
@@ -332,23 +383,29 @@ final class HomeWindowLayoutState {
     }
 
     func setEmbeddedFullscreenActive(_ active: Bool) {
-        guard isEmbeddedFullscreenActive != active else { return }
-        isEmbeddedFullscreenActive = active
+        guard _isEmbeddedFullscreenActive != active else { return }
+        withMutation(keyPath: \.isEmbeddedFullscreenActive) {
+            _isEmbeddedFullscreenActive = active
+        }
     }
 
     func setHomeSearchActive(_ active: Bool) {
-        guard isHomeSearchActive != active else { return }
-        isHomeSearchActive = active
+        guard _isHomeSearchActive != active else { return }
+        withMutation(keyPath: \.isHomeSearchActive) {
+            _isHomeSearchActive = active
+        }
     }
 
     func setMiniPlayerFrame(_ rect: CGRect) {
         guard
-            abs(miniPlayerFrameInWindow.minX - rect.minX) >= miniPlayerFrameEpsilon
-                || abs(miniPlayerFrameInWindow.minY - rect.minY) >= miniPlayerFrameEpsilon
-                || abs(miniPlayerFrameInWindow.width - rect.width) >= miniPlayerFrameEpsilon
-                || abs(miniPlayerFrameInWindow.height - rect.height) >= miniPlayerFrameEpsilon
+            abs(_miniPlayerFrameInWindow.minX - rect.minX) >= miniPlayerFrameEpsilon
+                || abs(_miniPlayerFrameInWindow.minY - rect.minY) >= miniPlayerFrameEpsilon
+                || abs(_miniPlayerFrameInWindow.width - rect.width) >= miniPlayerFrameEpsilon
+                || abs(_miniPlayerFrameInWindow.height - rect.height) >= miniPlayerFrameEpsilon
         else { return }
-        miniPlayerFrameInWindow = rect
+        withMutation(keyPath: \.miniPlayerFrameInWindow) {
+            _miniPlayerFrameInWindow = rect
+        }
     }
 
     private func quantize(_ value: CGFloat, step: CGFloat) -> CGFloat {

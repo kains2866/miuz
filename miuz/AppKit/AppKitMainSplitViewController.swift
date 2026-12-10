@@ -144,13 +144,13 @@ final class AppKitMainSplitViewController: NSSplitViewController {
     }
 
     override func splitViewDidResizeSubviews(_ notification: Notification) {
-        publishHomeLayoutGeometry(windowSize: view.bounds.size)
+        publishHomeLayoutGeometry(windowSize: resolvedWindowContentSize)
         mirrorSplitStateToUIState(reason: "resize")
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        publishHomeLayoutGeometry(windowSize: view.bounds.size)
+        publishHomeLayoutGeometry(windowSize: resolvedWindowContentSize)
     }
 
     override func toggleSidebar(_ sender: Any?) {
@@ -208,7 +208,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
                 restoreSidebarWidthFromMirroredState()
             }
             forceSynchronousSplitLayout()
-            publishHomeLayoutGeometry(windowSize: view.bounds.size, commitDiscreteImmediately: true)
+            publishHomeLayoutGeometry(windowSize: resolvedWindowContentSize, commitDiscreteImmediately: true)
         }
         if !preserveMirroredState {
             mirrorSplitStateToUIState(reason: "setSidebarVisible")
@@ -247,7 +247,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
                 restoreLyricsWidthFromMirroredState()
             }
             forceSynchronousSplitLayout()
-            publishHomeLayoutGeometry(windowSize: view.bounds.size, commitDiscreteImmediately: true)
+            publishHomeLayoutGeometry(windowSize: resolvedWindowContentSize, commitDiscreteImmediately: true)
         }
         if !preserveMirroredState {
             mirrorSplitStateToUIState(reason: "setLyricsVisible")
@@ -319,7 +319,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         }
 
         isEmbeddedFullscreenPaneSuppressionActive = false
-        publishHomeLayoutGeometry(windowSize: view.bounds.size, commitDiscreteImmediately: true)
+        publishHomeLayoutGeometry(windowSize: resolvedWindowContentSize, commitDiscreteImmediately: true)
         mirrorSplitStateToUIState(reason: "restoreFullscreenPanes.\(reason)")
     }
 
@@ -390,7 +390,11 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         PaneLayoutTrace.log(
             "splitView.applyInitialLayout after sidebarCollapsed=\(sidebarItem.isCollapsed) lyricsCollapsed=\(lyricsItem.isCollapsed) sidebarWidth=\(sidebarItem.viewController.view.frame.width) lyricsWidth=\(lyricsItem.viewController.view.frame.width)"
         )
-        publishHomeLayoutGeometry(windowSize: view.bounds.size)
+        publishHomeLayoutGeometry(windowSize: resolvedWindowContentSize)
+    }
+
+    private var resolvedWindowContentSize: CGSize {
+        view.window?.contentView?.bounds.size ?? view.bounds.size
     }
 
     func publishHomeLayoutGeometry(
@@ -521,7 +525,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
             MainActor.assumeIsolated {
                 guard let self, self.paneTransitions[paneID] == transitionID else { return }
                 self.paneTransitions.removeValue(forKey: paneID)
-                self.publishHomeLayoutGeometry(windowSize: self.view.bounds.size, commitDiscreteImmediately: true)
+                self.publishHomeLayoutGeometry(windowSize: self.resolvedWindowContentSize, commitDiscreteImmediately: true)
                 if !preserveMirroredState {
                     self.mirrorSplitStateToUIState(reason: "paneTransitionComplete")
                 }
