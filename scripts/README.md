@@ -50,7 +50,7 @@ CODE_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
 CODE_SIGN_STYLE=Manual \
 DEVELOPMENT_TEAM=TEAMID \
 CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
-OUTPUT_DIR=/tmp/kmgccc-player-release \
+OUTPUT_DIR=/tmp/miuz-release \
 ./scripts/build_app.sh Release
 ```
 

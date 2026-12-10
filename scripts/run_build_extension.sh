@@ -13,7 +13,7 @@ MODE="${BUILD_EXTENSION_MODE:-auto}"
 STRICT="${BUILD_EXTENSION_STRICT:-NO}"
 HOOK="${BUILD_EXTENSION_HOOK:-}"
 PROTECTED_ROOT="${BUILD_EXTENSION_PROTECTED_ROOT:-$(cd "$PROJECT_DIR/.." && pwd -P)}"
-STATE_ROOT="${DERIVED_FILE_DIR:-${TARGET_TEMP_DIR:-${TEMP_FILES_DIR:-${TMPDIR:-/tmp}/kmgccc-build-state}}}"
+STATE_ROOT="${DERIVED_FILE_DIR:-${TARGET_TEMP_DIR:-${TEMP_FILES_DIR:-${TMPDIR:-/tmp}/miuz-build-state}}}"
 STATE_FILE="${BUILD_EXTENSION_STATE_FILE:-$STATE_ROOT/build-extension.paths}"
 
 fail() {
@@ -65,7 +65,7 @@ fi
 [[ "$PROTECTED_ROOT" != / ]] || fail "build extension source protection root is invalid"
 mkdir -p "$RESOURCES" "$STATE_ROOT"
 
-HOOK_STAGING="$(mktemp -d "${TMPDIR:-/tmp}/kmgccc-build-extension.XXXXXX")"
+HOOK_STAGING="$(mktemp -d "${TMPDIR:-/tmp}/miuz-build-extension.XXXXXX")"
 PREPARED_DIR="$(mktemp -d "$RESOURCES/.build-extension-prepared.XXXXXX")"
 BACKUP_DIR="$(mktemp -d "$RESOURCES/.build-extension-backup.XXXXXX")"
 NEXT_STATE="$(mktemp "$STATE_ROOT/build-extension.next.XXXXXX")"
