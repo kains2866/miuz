@@ -50,7 +50,7 @@ DSYM_UUIDS="$(/usr/bin/dwarfdump --uuid "$DWARF_FILE" | /usr/bin/awk '{ print to
   exit 1
 }
 
-STAGING="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/kmgccc-symbols.XXXXXX")"
+STAGING="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/miuz-symbols.XXXXXX")"
 trap '/bin/rm -rf "$STAGING"' EXIT
 /bin/cp -R "$DSYM" "$STAGING/$(basename "$DSYM")"
 DWARF_SHA256="$(/usr/bin/shasum -a 256 "$DWARF_FILE" | /usr/bin/awk '{print $1}')"

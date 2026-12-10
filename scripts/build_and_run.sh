@@ -33,7 +33,7 @@ PROCESS_PREFLIGHT="$SCRIPT_DIR/check-app-process-state.sh"
 DEPENDENCY_PREFLIGHT="$SCRIPT_DIR/check-melismakit-dependency.sh"
 MELISMAKIT_EXPECTED_SOURCE="${MELISMAKIT_EXPECTED_SOURCE:-auto}"
 BUILD_LOG="${MIUZ_BUILD_LOG:-$REPO_ROOT/build/logs/build_and_run-$(date +%Y%m%d-%H%M%S)-$$.log}"
-RUN_LOCK_DIR="${MIUZ_RUN_LOCK_DIR:-${TMPDIR:-/tmp}/kmgccc-player-build-and-run.lock}"
+RUN_LOCK_DIR="${MIUZ_RUN_LOCK_DIR:-${TMPDIR:-/tmp}/miuz-build-and-run.lock}"
 RUN_LOCK_HELD=0
 
 case "$MELISMAKIT_EXPECTED_SOURCE" in

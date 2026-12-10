@@ -34,7 +34,7 @@ case "$CLEAN_BUILD" in
   *) echo "error: CLEAN_BUILD must be 0 or 1" >&2; exit 2 ;;
 esac
 
-DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-${TMPDIR:-/tmp}/kmgccc-player-$CONFIGURATION}"
+DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-${TMPDIR:-/tmp}/miuz-$CONFIGURATION}"
 PROJECT="$REPO_ROOT/miuz.xcodeproj"
 APP="$DERIVED_DATA_PATH/Build/Products/$CONFIGURATION/miuz.app"
 DSYM="$DERIVED_DATA_PATH/Build/Products/$CONFIGURATION/miuz.app.dSYM"
