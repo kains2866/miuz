@@ -632,11 +632,21 @@ private final class AppKitMainRootViewController: NSViewController {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        backgroundController.view.frame = view.bounds
-        homeFullWindowHost.frame = view.bounds
-        splitViewController.view.frame = view.bounds
-        fileDropOverlayHost.frame = view.bounds
-        modalHost.frame = view.bounds
+        if backgroundController.view.frame != view.bounds {
+            backgroundController.view.frame = view.bounds
+        }
+        if homeFullWindowHost.frame != view.bounds {
+            homeFullWindowHost.frame = view.bounds
+        }
+        if splitViewController.view.frame != view.bounds {
+            splitViewController.view.frame = view.bounds
+        }
+        if fileDropOverlayHost.frame != view.bounds {
+            fileDropOverlayHost.frame = view.bounds
+        }
+        if modalHost.frame != view.bounds {
+            modalHost.frame = view.bounds
+        }
 
         splitViewController.publishHomeLayoutGeometry(windowSize: view.bounds.size)
 
