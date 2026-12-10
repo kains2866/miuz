@@ -86,7 +86,7 @@ final class UIStateViewModel {
     }
 
     private let defaults: UserDefaults
-    private var isLoadingPersistedLayoutState = false
+    @ObservationIgnored private var isLoadingPersistedLayoutState = false
     @ObservationIgnored private var sidebarNoticeDismissTask: Task<Void, Never>?
 
     private var motionPolicy: MotionPolicy {
@@ -101,39 +101,90 @@ final class UIStateViewModel {
 
     // MARK: - Layout Visibility
 
+    /// Backing storage for split-view mirrored properties. Setters compare and
+    /// update these directly (publishing mutations via `withMutation`) so that
+    /// mirroring from AppKit split-view callbacks never registers Observation
+    /// read dependencies on callers under macOS 26+ automatic tracking.
+    @ObservationIgnored private var _sidebarVisible: Bool = true
+    @ObservationIgnored private var _sidebarLastWidth: CGFloat = Constants.Layout.sidebarDefaultWidth
+    @ObservationIgnored private var _libraryLyricsVisible: Bool = false
+    @ObservationIgnored private var _windowNowPlayingLyricsVisible: Bool = true
+    @ObservationIgnored private var _isWindowPlaybackQueueVisible: Bool = false
+    @ObservationIgnored private var _lyricsWidth: CGFloat = Constants.Layout.lyricsPanelDefaultWidth
+    @ObservationIgnored private var _contentMode: ContentMode = .library
+
     /// Whether the sidebar is currently visible.
-    var sidebarVisible: Bool = true {
-        didSet {
+    var sidebarVisible: Bool {
+        get {
+            access(keyPath: \.sidebarVisible)
+            return _sidebarVisible
+        }
+        set {
+            let oldValue = _sidebarVisible
+            withMutation(keyPath: \.sidebarVisible) {
+                _sidebarVisible = newValue
+            }
             traceLayoutWrite(
                 property: "sidebarVisible",
-                value: sidebarVisible,
+                value: newValue,
                 oldValue: oldValue
             )
-            defaults.set(sidebarVisible, forKey: StorageKey.sidebarVisible)
+            defaults.set(newValue, forKey: StorageKey.sidebarVisible)
         }
     }
 
     /// Last known visible sidebar width (used when restoring).
-    var sidebarLastWidth: CGFloat = Constants.Layout.sidebarDefaultWidth {
-        didSet {
+    var sidebarLastWidth: CGFloat {
+        get {
+            access(keyPath: \.sidebarLastWidth)
+            return _sidebarLastWidth
+        }
+        set {
+            let oldValue = _sidebarLastWidth
+            withMutation(keyPath: \.sidebarLastWidth) {
+                _sidebarLastWidth = newValue
+            }
             traceLayoutWrite(
                 property: "sidebarLastWidth",
-                value: sidebarLastWidth,
+                value: newValue,
                 oldValue: oldValue
             )
-            defaults.set(Double(sidebarLastWidth), forKey: StorageKey.sidebarLastWidth)
+            defaults.set(Double(newValue), forKey: StorageKey.sidebarLastWidth)
         }
     }
 
-    private var libraryLyricsVisible = false
-    private var windowNowPlayingLyricsVisible = true
+    private var libraryLyricsVisible: Bool {
+        get {
+            access(keyPath: \.libraryLyricsVisible)
+            return _libraryLyricsVisible
+        }
+        set {
+            withMutation(keyPath: \.libraryLyricsVisible) {
+                _libraryLyricsVisible = newValue
+            }
+        }
+    }
+
+    private var windowNowPlayingLyricsVisible: Bool {
+        get {
+            access(keyPath: \.windowNowPlayingLyricsVisible)
+            return _windowNowPlayingLyricsVisible
+        }
+        set {
+            withMutation(keyPath: \.windowNowPlayingLyricsVisible) {
+                _windowNowPlayingLyricsVisible = newValue
+            }
+        }
+    }
 
     /// Visibility preference for the native inspector in the current content mode.
     var lyricsVisible: Bool {
         get { contentMode == .nowPlaying ? windowNowPlayingLyricsVisible : libraryLyricsVisible }
         set {
-            traceLayoutWrite(property: "lyricsVisible", value: newValue, oldValue: lyricsVisible)
-            if contentMode == .nowPlaying {
+            let isNowPlaying = _contentMode == .nowPlaying
+            let oldValue = isNowPlaying ? _windowNowPlayingLyricsVisible : _libraryLyricsVisible
+            traceLayoutWrite(property: "lyricsVisible", value: newValue, oldValue: oldValue)
+            if isNowPlaying {
                 windowNowPlayingLyricsVisible = newValue
                 defaults.set(newValue, forKey: StorageKey.windowNowPlayingLyricsVisible)
             } else {
@@ -146,15 +197,49 @@ final class UIStateViewModel {
         }
     }
 
+    /// Mirrors AppKit split-view pane visibility and widths without registering
+    /// Observation read dependencies on the caller.
+    func mirrorSplitPaneState(
+        sidebarVisible: Bool,
+        lyricsVisible: Bool?,
+        sidebarWidth: CGFloat?,
+        lyricsWidth: CGFloat?
+    ) {
+        if _sidebarVisible != sidebarVisible {
+            self.sidebarVisible = sidebarVisible
+        }
+        if let lyricsVisible {
+            let currentLyricsVisible = _contentMode == .nowPlaying
+                ? _windowNowPlayingLyricsVisible
+                : _libraryLyricsVisible
+            if currentLyricsVisible != lyricsVisible {
+                self.lyricsVisible = lyricsVisible
+            }
+        }
+        if let sidebarWidth, abs(_sidebarLastWidth - sidebarWidth) > 0.5 {
+            self.sidebarLastWidth = sidebarWidth
+        }
+        if let lyricsWidth, abs(_lyricsWidth - lyricsWidth) > 0.5 {
+            self.lyricsWidth = lyricsWidth
+        }
+    }
+
     /// Temporarily hide the main lyrics panel when another lyrics surface
     /// (e.g. batch editor preview) is actively displayed.
     var lyricsPanelSuppressedByModal: Bool = false
 
     /// Replaces the window lyrics inspector content with the current playback queue.
     /// This is intentionally transient and not persisted across launches.
-    var isWindowPlaybackQueueVisible: Bool = false {
-        didSet {
-            guard oldValue != isWindowPlaybackQueueVisible else { return }
+    var isWindowPlaybackQueueVisible: Bool {
+        get {
+            access(keyPath: \.isWindowPlaybackQueueVisible)
+            return _isWindowPlaybackQueueVisible
+        }
+        set {
+            guard _isWindowPlaybackQueueVisible != newValue else { return }
+            withMutation(keyPath: \.isWindowPlaybackQueueVisible) {
+                _isWindowPlaybackQueueVisible = newValue
+            }
             NotificationCenter.default.post(name: .windowPlaybackQueueVisibilityDidChange, object: nil)
         }
     }
@@ -166,14 +251,22 @@ final class UIStateViewModel {
     }
 
     /// Current lyrics panel width (user-resizable).
-    var lyricsWidth: CGFloat = Constants.Layout.lyricsPanelDefaultWidth {
-        didSet {
+    var lyricsWidth: CGFloat {
+        get {
+            access(keyPath: \.lyricsWidth)
+            return _lyricsWidth
+        }
+        set {
+            let oldValue = _lyricsWidth
+            withMutation(keyPath: \.lyricsWidth) {
+                _lyricsWidth = newValue
+            }
             traceLayoutWrite(
                 property: "lyricsWidth",
-                value: lyricsWidth,
+                value: newValue,
                 oldValue: oldValue
             )
-            defaults.set(Double(lyricsWidth), forKey: StorageKey.lyricsWidth)
+            defaults.set(Double(newValue), forKey: StorageKey.lyricsWidth)
         }
     }
 
@@ -182,9 +275,17 @@ final class UIStateViewModel {
     @ObservationIgnored var onWindowNowPlayingChange: (() -> Void)?
 
     /// Current content mode (library, playback history, or now playing)
-    var contentMode: ContentMode = .library {
-        didSet {
-            guard (oldValue == .nowPlaying) != (contentMode == .nowPlaying) else { return }
+    var contentMode: ContentMode {
+        get {
+            access(keyPath: \.contentMode)
+            return _contentMode
+        }
+        set {
+            let oldValue = _contentMode
+            withMutation(keyPath: \.contentMode) {
+                _contentMode = newValue
+            }
+            guard (oldValue == .nowPlaying) != (newValue == .nowPlaying) else { return }
             onWindowNowPlayingChange?()
             isWindowPlaybackQueueVisible = false
         }

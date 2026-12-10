@@ -33,6 +33,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
     private var isEmbeddedFullscreenPaneSuppressionActive = false
     private var isApplyingInitialLayout = false
     private var isSkinScenePaneSuppressionActive = false
+    private var deferredResizeMirrorWorkItem: DispatchWorkItem?
 
     init(appSession: AppSessionHost) {
         self.appSession = appSession
@@ -143,9 +144,14 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         onToolbarTrackingReady?()
     }
 
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        cancelDeferredResizeMirror()
+    }
+
     override func splitViewDidResizeSubviews(_ notification: Notification) {
         publishHomeLayoutGeometry(windowSize: resolvedWindowContentSize)
-        mirrorSplitStateToUIState(reason: "resize")
+        scheduleDeferredResizeMirror()
     }
 
     override func viewDidLayout() {
@@ -190,6 +196,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         )
         let wasSuppressed = isEmbeddedFullscreenPaneSuppressionActive
         if preserveMirroredState {
+            cancelDeferredResizeMirror()
             isEmbeddedFullscreenPaneSuppressionActive = true
         }
         defer {
@@ -229,6 +236,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         )
         let wasSuppressed = isEmbeddedFullscreenPaneSuppressionActive
         if preserveMirroredState {
+            cancelDeferredResizeMirror()
             isEmbeddedFullscreenPaneSuppressionActive = true
         }
         defer {
@@ -272,6 +280,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         )
         if active {
             guard suspendedSidebarVisibilityForEmbeddedFullscreen == nil else { return }
+            cancelDeferredResizeMirror()
             suspendedSidebarVisibilityForEmbeddedFullscreen = isSidebarVisible
             isEmbeddedFullscreenPaneSuppressionActive = true
             if isSidebarVisible {
@@ -297,6 +306,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
             "splitView.restoreFullscreenPanes reason=\(reason) sidebarTarget=\(String(describing: sidebarVisible)) lyricsTarget=\(String(describing: lyricsVisible)) current sidebar=\(isSidebarVisible) lyrics=\(isLyricsVisible)"
         )
 
+        cancelDeferredResizeMirror()
         isEmbeddedFullscreenPaneSuppressionActive = true
         suspendedSidebarVisibilityForEmbeddedFullscreen = nil
 
@@ -434,7 +444,33 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         }
     }
 
+    private func cancelDeferredResizeMirror() {
+        deferredResizeMirrorWorkItem?.cancel()
+        deferredResizeMirrorWorkItem = nil
+    }
+
+    private func scheduleDeferredResizeMirror() {
+        guard !isApplyingInitialLayout,
+              didApplyInitialLayout,
+              !isEmbeddedFullscreenPaneSuppressionActive,
+              paneTransitions.isEmpty else {
+            return
+        }
+        cancelDeferredResizeMirror()
+        let workItem = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isViewLoaded, self.view.window != nil else { return }
+                self.deferredResizeMirrorWorkItem = nil
+                self.mirrorSplitStateToUIState(reason: "resize")
+            }
+        }
+        deferredResizeMirrorWorkItem = workItem
+        DispatchQueue.main.async(execute: workItem)
+    }
+
     private func mirrorSplitStateToUIState(reason: String) {
+        cancelDeferredResizeMirror()
+
         guard !isApplyingInitialLayout else {
             PaneLayoutTrace.log(
                 "splitView.mirror skippedInitialApply reason=\(reason) sidebarCollapsed=\(sidebarItem.isCollapsed) lyricsCollapsed=\(lyricsItem.isCollapsed) ui sidebar=\(appSession.uiState.sidebarVisible) lyrics=\(appSession.uiState.lyricsVisible)"
@@ -463,29 +499,33 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         PaneLayoutTrace.log(
             "splitView.mirror reason=\(reason) sidebar=\(sidebarVisible) lyrics=\(lyricsVisible) sidebarWidth=\(sidebarItem.viewController.view.frame.width) lyricsWidth=\(lyricsItem.viewController.view.frame.width) embedded=\(FullscreenWindowManager.shared.presentationMode)"
         )
-        if uiState.sidebarVisible != sidebarVisible {
-            uiState.sidebarVisible = sidebarVisible
-        }
-        if !isSkinScenePaneSuppressionActive, uiState.lyricsVisible != lyricsVisible {
-            uiState.lyricsVisible = lyricsVisible
-        }
 
-        guard paneTransitions.isEmpty else { return }
-        if sidebarVisible {
-            let width = sidebarItem.viewController.view.frame.width
-            if abs(width - lastMirroredSidebarWidth) > 0.5 {
-                lastMirroredSidebarWidth = width
-                uiState.sidebarLastWidth = width
+        var mirroredSidebarWidth: CGFloat?
+        var mirroredLyricsWidth: CGFloat?
+        if paneTransitions.isEmpty {
+            if sidebarVisible {
+                let width = sidebarItem.viewController.view.frame.width
+                if abs(width - lastMirroredSidebarWidth) > 0.5 {
+                    lastMirroredSidebarWidth = width
+                    mirroredSidebarWidth = width
+                }
+            }
+
+            if lyricsVisible && !isSkinScenePaneSuppressionActive {
+                let width = lyricsItem.viewController.view.frame.width
+                if abs(width - lastMirroredLyricsWidth) > 0.5 {
+                    lastMirroredLyricsWidth = width
+                    mirroredLyricsWidth = width
+                }
             }
         }
 
-        if lyricsVisible && !isSkinScenePaneSuppressionActive {
-            let width = lyricsItem.viewController.view.frame.width
-            if abs(width - lastMirroredLyricsWidth) > 0.5 {
-                lastMirroredLyricsWidth = width
-                uiState.lyricsWidth = width
-            }
-        }
+        uiState.mirrorSplitPaneState(
+            sidebarVisible: sidebarVisible,
+            lyricsVisible: isSkinScenePaneSuppressionActive ? nil : lyricsVisible,
+            sidebarWidth: mirroredSidebarWidth,
+            lyricsWidth: mirroredLyricsWidth
+        )
     }
 
     private func settlePaneVisibility(_ item: NSSplitViewItem, visible: Bool) {
