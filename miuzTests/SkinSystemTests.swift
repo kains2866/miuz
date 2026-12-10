@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import SwiftUI
 import XCTest
 @testable import miuz
@@ -28,6 +30,182 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertTrue(reopened.lyricsVisible)
         reopened.showNowPlaying()
         XCTAssertFalse(reopened.lyricsVisible)
+    }
+
+    @MainActor
+    func testSplitPaneMirrorDoesNotRegisterObservationTrackingAndNotifiesReaders() throws {
+        let suiteName = "SplitPaneMirrorObservation.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let state = UIStateViewModel(defaults: defaults)
+
+        // Writing mirrored split-pane properties inside an active ObservationTracking
+        // scope (as AppKit does during NSSplitView layout on macOS 26+) must not
+        // register read dependencies on the caller in either .library or .nowPlaying.
+        let libraryWriterTrackedChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            state.mirrorSplitPaneState(
+                sidebarVisible: false,
+                lyricsVisible: true,
+                sidebarWidth: 250,
+                lyricsWidth: 340
+            )
+            state.mirrorSplitPaneState(
+                sidebarVisible: false,
+                lyricsVisible: true,
+                sidebarWidth: 250.2,
+                lyricsWidth: 340.2
+            )
+            state.isWindowPlaybackQueueVisible = true
+            state.mirrorSplitPaneState(
+                sidebarVisible: false,
+                lyricsVisible: false,
+                sidebarWidth: nil,
+                lyricsWidth: nil
+            )
+        } onChange: {
+            libraryWriterTrackedChange.withLock { $0 = true }
+        }
+
+        // Mutate every property touched above (including contentMode and queue visibility)
+        // to prove none of them were tracked during the write block.
+        state.sidebarVisible = true
+        state.lyricsVisible = true
+        state.sidebarLastWidth = 270
+        state.lyricsWidth = 360
+        state.isWindowPlaybackQueueVisible = true
+        state.contentMode = .nowPlaying
+
+        XCTAssertFalse(
+            libraryWriterTrackedChange.withLock { $0 },
+            "UIStateViewModel split-pane setters registered Observation read tracking in .library mode"
+        )
+
+        let nowPlayingWriterTrackedChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            state.mirrorSplitPaneState(
+                sidebarVisible: false,
+                lyricsVisible: false,
+                sidebarWidth: 240,
+                lyricsWidth: 330
+            )
+            state.contentMode = .nowPlaying
+        } onChange: {
+            nowPlayingWriterTrackedChange.withLock { $0 = true }
+        }
+
+        state.sidebarVisible = true
+        state.lyricsVisible = true
+        state.sidebarLastWidth = 260
+        state.lyricsWidth = 350
+        state.isWindowPlaybackQueueVisible = true
+        state.contentMode = .library
+
+        XCTAssertFalse(
+            nowPlayingWriterTrackedChange.withLock { $0 },
+            "UIStateViewModel split-pane setters registered Observation read tracking in .nowPlaying mode"
+        )
+
+        func assertObservedChange(_ label: String, read: () -> Void, mutate: () -> Void) {
+            let observed = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking {
+                read()
+            } onChange: {
+                observed.withLock { $0 = true }
+            }
+            mutate()
+            XCTAssertTrue(
+                observed.withLock { $0 },
+                "UIStateViewModel.\(label) stopped notifying external Observation readers"
+            )
+        }
+
+        assertObservedChange("sidebarVisible via mirrorSplitPaneState") {
+            _ = state.sidebarVisible
+        } mutate: {
+            state.mirrorSplitPaneState(
+                sidebarVisible: false,
+                lyricsVisible: nil,
+                sidebarWidth: nil,
+                lyricsWidth: nil
+            )
+        }
+        XCTAssertFalse(defaults.bool(forKey: "ui.sidebarVisible"))
+
+        let queueVisibilityNotificationCount = OSAllocatedUnfairLock(initialState: 0)
+        let queueToken = NotificationCenter.default.addObserver(
+            forName: .windowPlaybackQueueVisibilityDidChange,
+            object: nil,
+            queue: nil
+        ) { _ in
+            queueVisibilityNotificationCount.withLock { $0 += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(queueToken) }
+
+        state.isWindowPlaybackQueueVisible = true
+        XCTAssertEqual(queueVisibilityNotificationCount.withLock { $0 }, 1)
+
+        assertObservedChange("lyricsVisible (library) via mirrorSplitPaneState") {
+            _ = state.lyricsVisible
+        } mutate: {
+            state.mirrorSplitPaneState(
+                sidebarVisible: false,
+                lyricsVisible: false,
+                sidebarWidth: nil,
+                lyricsWidth: nil
+            )
+        }
+        XCTAssertFalse(defaults.bool(forKey: "ui.lyricsVisible"))
+        XCTAssertFalse(state.isWindowPlaybackQueueVisible)
+        XCTAssertEqual(queueVisibilityNotificationCount.withLock { $0 }, 2)
+
+        assertObservedChange("contentMode") {
+            _ = state.contentMode
+        } mutate: {
+            state.showNowPlaying()
+        }
+
+        assertObservedChange("lyricsVisible (nowPlaying) via mirrorSplitPaneState") {
+            _ = state.lyricsVisible
+        } mutate: {
+            state.mirrorSplitPaneState(
+                sidebarVisible: false,
+                lyricsVisible: false,
+                sidebarWidth: nil,
+                lyricsWidth: nil
+            )
+        }
+        XCTAssertFalse(defaults.bool(forKey: "ui.windowNowPlayingLyricsVisible"))
+
+        assertObservedChange("sidebarLastWidth via mirrorSplitPaneState") {
+            _ = state.sidebarLastWidth
+        } mutate: {
+            state.mirrorSplitPaneState(
+                sidebarVisible: true,
+                lyricsVisible: nil,
+                sidebarWidth: 290,
+                lyricsWidth: nil
+            )
+        }
+        XCTAssertEqual(defaults.double(forKey: "ui.sidebarLastWidth"), 290, accuracy: 0.01)
+
+        assertObservedChange("lyricsWidth via mirrorSplitPaneState") {
+            _ = state.lyricsWidth
+        } mutate: {
+            state.mirrorSplitPaneState(
+                sidebarVisible: true,
+                lyricsVisible: nil,
+                sidebarWidth: nil,
+                lyricsWidth: 380
+            )
+        }
+        XCTAssertEqual(defaults.double(forKey: "ui.lyricsWidth"), 380, accuracy: 0.01)
+
+        assertObservedChange("isWindowPlaybackQueueVisible") {
+            _ = state.isWindowPlaybackQueueVisible
+        } mutate: {
+            state.isWindowPlaybackQueueVisible = true
+        }
     }
 
     @MainActor
