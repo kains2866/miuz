@@ -360,8 +360,13 @@ private struct AppInfoCommands: Commands {
                 openWindow(id: "about")
             }
 
-            Button(UpdateCoordinator.shared.isUpdateFeedConfigured ? "update.check" : "update.fork_releases") {
+            Button(LocalizedStringKey(UpdateCoordinator.shared.isUpdateFeedConfigured ? "update.check" : "update.fork_releases")) {
                 UpdateCoordinator.shared.checkManually()
+            }
+            if UpdateCoordinator.shared.isUpdateFeedConfigured {
+                Button("update.fork_releases") {
+                    NSWorkspace.shared.open(UpdateCoordinator.shared.manualDownloadURL)
+                }
             }
         }
     }

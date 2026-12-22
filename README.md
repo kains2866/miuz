@@ -37,7 +37,7 @@ WavPack 混合模式的 `.wvc` 校正文件应与 `.wv` 放在同一目录并保
 
 ## 安装与更新
 
-打开下载的 DMG，将 `miuz.app` 拖入「应用程序」。在发布签名更新源前，App 内的更新入口会打开本仓库的 Releases 页面，后台更新检查暂停。
+打开下载的 DMG，将 `miuz.app` 拖入「应用程序」。启用签名更新的版本可从 App 菜单或「关于」检查更新。2.6.1 及更早的 miuz 需要通过 DMG 安装一次启用更新的过渡版。分发源配置和发版步骤见[应用内更新发布指南](docs/update-release.md)。
 
 - [查看发布版本](https://github.com/kains2866/miuz/releases)
 - [接入 MCP、CLI 或 Agent Skill](docs/automation-mcp.md)

@@ -9,14 +9,11 @@ nonisolated enum ForkProjectLinks {
     static let repository = URL(string: "https://github.com/kains2866/miuz")!
     static let issues = repository.appendingPathComponent("issues")
     static let releases = repository.appendingPathComponent("releases")
+    static let distributionReleases = URL(string: "https://github.com/kains2866/miuz-releases/releases")!
 
-    static func isFullUpdateAsset(_ url: URL?, isDelta: Bool) -> Bool {
-        !isDelta && url.map(isReleaseAsset) == true
-    }
-
-    static func isReleaseAsset(_ url: URL) -> Bool {
+    static func isReleaseAsset(_ url: URL, under releases: URL) -> Bool {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme == "https", components.host?.lowercased() == repository.host,
+              components.scheme == "https", components.host?.lowercased() == releases.host,
               components.user == nil, components.password == nil, components.port == nil,
               components.query == nil, components.fragment == nil else { return false }
 
@@ -62,6 +59,23 @@ struct UpdateEnvironment: Equatable {
     let primaryFeedURL: URL
     let fallbackFeedURL: URL?
     let publicKey: String
+    let releasesURL: URL
+
+    func acceptsUpdateAsset(_ url: URL?, version: String, isDelta: Bool) -> Bool {
+        guard !isDelta, let url else { return false }
+        #if DEBUG
+        if releaseChannel == .test, Self.isLoopbackTestFeed(primaryFeedURL) {
+            guard Self.isStableVersion(version) else { return false }
+            return url == primaryFeedURL.deletingLastPathComponent()
+                .appendingPathComponent("miuz-\(version)-macOS-arm64.zip")
+        }
+        #endif
+        guard ForkProjectLinks.isReleaseAsset(url, under: releasesURL) else { return false }
+        if releasesURL == ForkProjectLinks.releases { return true }
+        guard Self.isStableVersion(version) else { return false }
+        let tag = releaseChannel == .production ? "v\(version)" : "test"
+        return url.path == "\(releasesURL.path)/download/\(tag)/miuz-\(version)-macOS-arm64.zip"
+    }
 
     var allowedSparkleChannels: Set<String> {
         releaseChannel == .test ? ["test"] : []
@@ -85,10 +99,14 @@ struct UpdateEnvironment: Equatable {
         let fallbackKey = releaseChannel == .test
             ? testFallbackFeedURLKey
             : fallbackFeedURLKey
-        let primaryFeedURL = try requiredFeedURL(primaryKey, info: info)
-        let fallbackFeedURL = try optionalFeedURL(fallbackKey, info: info)
-        guard primaryFeedURL != fallbackFeedURL else {
-            throw UpdateEnvironmentError.invalidURL(fallbackKey)
+        let primaryFeedURL = try requiredFeedURL(primaryKey, channel: releaseChannel, info: info)
+        let fallbackFeedURL = try optionalFeedURL(fallbackKey, channel: releaseChannel, info: info)
+        let releasesURL = Self.releaseRepository(for: primaryFeedURL)
+        if let fallbackFeedURL {
+            guard primaryFeedURL != fallbackFeedURL,
+                  let releasesURL, Self.releaseRepository(for: fallbackFeedURL) == releasesURL else {
+                throw UpdateEnvironmentError.invalidURL(fallbackKey)
+            }
         }
 
         let publicKey = try requiredPublicKey(
@@ -96,14 +114,10 @@ struct UpdateEnvironment: Equatable {
             info: info
         )
         if releaseChannel == .test {
-            guard try requiredFeedURL(primaryFeedURLKey, info: info) == primaryFeedURL,
-                  try optionalFeedURL(fallbackFeedURLKey, info: info) == fallbackFeedURL,
+            guard try requiredFeedURL(primaryFeedURLKey, channel: .test, info: info) == primaryFeedURL,
+                  try optionalFeedURL(fallbackFeedURLKey, channel: .test, info: info) == fallbackFeedURL,
                   try requiredPublicKey(publicKeyKey, info: info) == publicKey else {
                 throw UpdateEnvironmentError.missingValue(testPublicKeyKey)
-            }
-            guard primaryFeedURL.path.contains("/releases/download/test/"),
-                  fallbackFeedURL?.path.contains("/releases/download/test/") != false else {
-                throw UpdateEnvironmentError.invalidURL(fallbackKey)
             }
             guard try requiredString(bundleIdentifierKey, info: info).hasSuffix(".test") else {
                 throw UpdateEnvironmentError.invalidTestBundleIdentifier
@@ -121,26 +135,64 @@ struct UpdateEnvironment: Equatable {
             releaseChannel: releaseChannel,
             primaryFeedURL: primaryFeedURL,
             fallbackFeedURL: fallbackFeedURL,
-            publicKey: publicKey.base64EncodedString()
+            publicKey: publicKey.base64EncodedString(),
+            releasesURL: releasesURL ?? ForkProjectLinks.releases
         )
     }
 
-    private static func optionalFeedURL(_ key: String, info: [String: Any]) throws -> URL? {
+    private static func optionalFeedURL(
+        _ key: String, channel: UpdateReleaseChannel, info: [String: Any]
+    ) throws -> URL? {
         guard let value = trimmedString(info[key]), !value.isEmpty else { return nil }
-        return try requiredFeedURL(key, info: info)
+        return try requiredFeedURL(key, channel: channel, info: info)
     }
 
     private static func requiredFeedURL(
-        _ key: String,
-        info: [String: Any]
+        _ key: String, channel: UpdateReleaseChannel, info: [String: Any]
     ) throws -> URL {
         let value = try requiredString(key, info: info)
-        guard let url = URL(string: value), ForkProjectLinks.isReleaseAsset(url),
-              url.pathExtension.lowercased() == "xml" else {
+        guard let url = URL(string: value), url.pathExtension.lowercased() == "xml" else {
+            throw UpdateEnvironmentError.invalidURL(key)
+        }
+        #if DEBUG
+        if channel == .test, isLoopbackTestFeed(url) { return url }
+        #endif
+        guard let releasesURL = releaseRepository(for: url) else {
+            throw UpdateEnvironmentError.invalidURL(key)
+        }
+        let path = url.path.dropFirst(releasesURL.path.count)
+        let isTest = path.hasPrefix("/download/test/")
+        guard (channel == .test) == isTest else {
+            throw UpdateEnvironmentError.invalidURL(key)
+        }
+        if releasesURL == ForkProjectLinks.distributionReleases, channel == .production,
+           path != "/latest/download/appcast.xml" {
             throw UpdateEnvironmentError.invalidURL(key)
         }
         return url
     }
+
+    private static func releaseRepository(for url: URL) -> URL? {
+        [ForkProjectLinks.releases, ForkProjectLinks.distributionReleases].first {
+            ForkProjectLinks.isReleaseAsset(url, under: $0)
+        }
+    }
+
+    private static func isStableVersion(_ version: String) -> Bool {
+        version.range(of: #"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z"#,
+                      options: .regularExpression) != nil
+    }
+
+    #if DEBUG
+    private static func isLoopbackTestFeed(_ url: URL) -> Bool {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let port = components.port, (1...65_535).contains(port) else { return false }
+        return components.scheme == "http" && components.host == "127.0.0.1"
+            && components.user == nil && components.password == nil
+            && components.query == nil && components.fragment == nil
+            && components.percentEncodedPath == "/test/appcast.xml"
+    }
+    #endif
 
     private static func requiredPublicKey(_ key: String, info: [String: Any]) throws -> Data {
         let value = try requiredString(key, info: info)

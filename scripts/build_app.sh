@@ -59,6 +59,21 @@ if [[ "$CONFIGURATION" == "Release" ]]; then
   # Keep production optimization while excluding test coverage instrumentation.
   XCODEBUILD_ARGS+=(ENABLE_CODE_COVERAGE=NO CLANG_ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO)
 fi
+if [[ -n "${MIUZ_UPDATE_PUBLIC_ED_KEY:-}" ]]; then
+  if [[ "$CONFIGURATION" != Release || ! "$MIUZ_UPDATE_PUBLIC_ED_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+    echo "error: MIUZ_UPDATE_PUBLIC_ED_KEY requires a Release build and a base64-encoded Sparkle public key" >&2
+    exit 2
+  fi
+  XCODEBUILD_ARGS+=(
+    APP_BUNDLE_IDENTIFIER=com.kains.miuz
+    APP_DISPLAY_NAME=miuz
+    UPDATE_RELEASE_CHANNEL=production
+    UPDATE_PRIMARY_FEED_URL=https://github.com/kains2866/miuz-releases/releases/latest/download/appcast.xml
+    UPDATE_FALLBACK_FEED_URL=
+    "PRODUCTION_UPDATE_PUBLIC_ED_KEY=$MIUZ_UPDATE_PUBLIC_ED_KEY"
+    "UPDATE_PUBLIC_ED_KEY=$MIUZ_UPDATE_PUBLIC_ED_KEY"
+  )
+fi
 if [[ -n "${CODE_SIGN_IDENTITY:-}" ]]; then
   XCODEBUILD_ARGS+=("CODE_SIGN_IDENTITY=$CODE_SIGN_IDENTITY")
 fi
