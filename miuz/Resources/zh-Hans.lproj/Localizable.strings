@@ -305,6 +305,8 @@
 "update.check" = "检查更新…";
 "update.fork_releases" = "查看本项目的发布版本";
 "update.unavailable_release" = "此更新未提供本项目发布的安装包。";
+"update.installation_blocked_title" = "暂时无法退出并更新";
+"update.installation_blocked_message" = "请保存或关闭正在编辑的内容，等待资料库任务结束，再尝试更新。";
 
 // MARK: - Fullscreen
 "fullscreen.exit" = "退出全屏";

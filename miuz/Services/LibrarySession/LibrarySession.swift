@@ -2338,6 +2338,8 @@ final class LibrarySession: LibrarySessionLifecycle {
         await work()
     }
 
+    var hasPendingMutations: Bool { mutationCoordinator.hasPendingMutations }
+
     func quiesce() async {
         guard !isClosed else { return }
         operationCoordinator.stopAcceptingNewOperations()

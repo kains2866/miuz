@@ -62,6 +62,7 @@ final class UpdateCoordinator: NSObject, ObservableObject {
     /// work and then invoke its completion so Sparkle can safely relaunch.
     var terminationPreparationHandler: ((@escaping @MainActor () -> Void) -> Void)?
     var installationDidAbortHandler: (() -> Void)?
+    var hasLibraryWorkBlockingInstallation: (() -> Bool)?
 
     private enum CheckKind {
         case automatic
@@ -119,7 +120,15 @@ final class UpdateCoordinator: NSObject, ObservableObject {
 
     private override init() {
         UpdatePreferences.migrateIfNeeded()
-        environment = try? UpdateEnvironment.resolve(info: Bundle.main.infoDictionary ?? [:])
+        let info = Bundle.main.infoDictionary ?? [:]
+        do {
+            environment = try UpdateEnvironment.resolve(info: info)
+        } catch {
+            environment = nil
+            if let feed = info[UpdateEnvironment.primaryFeedURLKey] as? String, !feed.isEmpty {
+                Log.warning("[UpdateCoordinator] Update configuration rejected: \(error)", category: .ui)
+            }
+        }
         automaticUpdatesEnabled = environment != nil && UpdatePreferences.automaticUpdatesEnabled()
 
         let storedMetadata = environment == nil ? nil : UpdatePreferences.readyMetadata()
@@ -170,6 +179,8 @@ final class UpdateCoordinator: NSObject, ObservableObject {
 
     var isUpdateFeedConfigured: Bool { environment != nil }
 
+    var manualDownloadURL: URL { environment?.releasesURL ?? ForkProjectLinks.releases }
+
     var canCancelCurrentOperation: Bool {
         if checkCancellation != nil || downloadCancellation != nil || fallbackRetryTimer != nil {
             return true
@@ -196,18 +207,14 @@ final class UpdateCoordinator: NSObject, ObservableObject {
     var isDownloadDeferred: Bool { deferredDownload != nil }
 
     func startAutomaticUpdatesIfNeeded() {
-        guard automaticUpdatesEnabled else { return }
-        guard startUpdaterIfNeeded() else { return }
+        guard automaticUpdatesEnabled, startUpdaterIfNeeded() else { return }
+        // Sparkle schedules the due check using the persisted last check date.
         expireReadyUpdateIfNeeded()
-
-        guard !isCheckInFlight else { return }
-
-        beginCheck(.automatic, useFallback: false)
     }
 
     func checkManually() {
         guard isUpdateFeedConfigured, startUpdaterIfNeeded() else {
-            NSWorkspace.shared.open(ForkProjectLinks.releases)
+            NSWorkspace.shared.open(manualDownloadURL)
             return
         }
         expireReadyUpdateIfNeeded()
@@ -240,42 +247,33 @@ final class UpdateCoordinator: NSObject, ObservableObject {
         // cancellable ready-to-install reply. Sparkle still owns the package.
         updater.automaticallyDownloadsUpdates = false
 
-        if enabled {
-            guard !isCheckInFlight else { return }
-            beginCheck(.automatic, useFallback: false)
-        } else {
-            if !updateInstallationRequested {
-                cancelCurrentUpdate(markSuppressed: false)
-                updater.resetUpdateCycle()
-            }
+        if !enabled, !updateInstallationRequested {
+            cancelCurrentUpdate(markSuppressed: false)
+            updater.resetUpdateCycle()
         }
     }
 
     func restartAndInstall() {
-        guard !updateInstallationRequested,
-              let metadata = readyMetadata,
-              let readyChoiceReply else {
-            return
-        }
-        let installReply = readyChoiceReply
-        self.readyChoiceReply = nil
-        updateInstallationRequested = true
-        expiryTimer?.invalidate()
-        expiryTimer = nil
-        state = .installReplyPending(metadata)
+        guard !presentInstallationBlocker() else { return }
+        _ = prepareUpdateForOrdinaryTermination()
+    }
 
-        let replyBox = UpdateCallbackBox {
-            installReply(.install)
+    func shouldCancelOrdinaryTermination() -> Bool {
+        if isInstallReplyPending { return true }
+        guard readyUpdate != nil || updateInstallationRequested else { return false }
+        return presentInstallationBlocker()
+    }
+
+    private func presentInstallationBlocker() -> Bool {
+        if NSApp.modalWindow != nil { return true }
+        let hasOpenEditor = BatchTrackEditWindowPresenter.shared.requestID != nil
+            || NSApp.windows.contains { $0.attachedSheet != nil || $0.isDocumentEdited }
+        guard hasOpenEditor || hasLibraryWorkBlockingInstallation?() == true else {
+            return false
         }
-        let install: @MainActor @Sendable () -> Void = { [weak self] in
-            self?.state = .installing
-            replyBox.call()
-        }
-        if let terminationPreparationHandler {
-            terminationPreparationHandler(install)
-        } else {
-            install()
-        }
+        showAlert(title: String(localized: "update.installation_blocked_title"),
+                  message: String(localized: "update.installation_blocked_message"))
+        return true
     }
 
     /// Turns a normal quit into a Sparkle install when a background download
@@ -295,6 +293,8 @@ final class UpdateCoordinator: NSObject, ObservableObject {
         let installReply = readyChoiceReply
         self.readyChoiceReply = nil
         updateInstallationRequested = true
+        expiryTimer?.invalidate()
+        expiryTimer = nil
         state = .installReplyPending(metadata)
 
         let replyBox = UpdateCallbackBox {
@@ -858,7 +858,7 @@ extension UpdateCoordinator: SPUUserDriver {
         shouldRetryUsingFallback = false
         pendingPrimaryError = nil
 
-        guard Self.isForkUpdate(appcastItem) else {
+        guard isAllowedUpdate(appcastItem) else {
             resetAfterAbortedInstallation()
             reply(.skip)
             return
@@ -1082,7 +1082,7 @@ extension UpdateCoordinator: SPUUpdaterDelegate {
         shouldProceedWithUpdate updateItem: SUAppcastItem,
         updateCheck: SPUUpdateCheck
     ) throws {
-        guard Self.isForkUpdate(updateItem) else {
+        guard isAllowedUpdate(updateItem) else {
             throw NSError(
                 domain: "MIUZUpdateCoordinator",
                 code: 2,
@@ -1093,12 +1093,14 @@ extension UpdateCoordinator: SPUUpdaterDelegate {
         }
     }
 
-    private static func isForkUpdate(_ item: SUAppcastItem) -> Bool {
-        ForkProjectLinks.isFullUpdateAsset(item.fileURL, isDelta: item.isDeltaUpdate)
+    private func isAllowedUpdate(_ item: SUAppcastItem) -> Bool {
+        environment?.acceptsUpdateAsset(
+            item.fileURL, version: item.displayVersionString, isDelta: item.isDeltaUpdate
+        ) == true
     }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        guard Self.isForkUpdate(item) else { return }
+        guard isAllowedUpdate(item) else { return }
         captureUpdate(item)
         if UpdateBuildPolicy.shouldClearSuppression(
             candidateBuild: item.versionString,
@@ -1160,6 +1162,7 @@ extension UpdateCoordinator: SPUUpdaterDelegate {
         activeFeedURL = environment?.primaryFeedURL
         attemptedFallback = false
         pendingPrimaryError = nil
+        checkKind = .automatic
 
         switch state {
         case .checking:

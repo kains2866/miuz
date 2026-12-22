@@ -77,7 +77,7 @@ struct AboutSettingsView: View {
                 .padding(.vertical, 32)
 
             HStack(spacing: 10) {
-                Button(UpdateCoordinator.shared.isUpdateFeedConfigured ? "update.check" : "update.fork_releases") {
+                Button(LocalizedStringKey(UpdateCoordinator.shared.isUpdateFeedConfigured ? "update.check" : "update.fork_releases")) {
                     UpdateCoordinator.shared.checkManually()
                 }
                 .font(.subheadline.weight(.semibold))

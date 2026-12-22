@@ -872,11 +872,14 @@ final class AppSessionHost: ObservableObject {
 
     /// While the library writes (import, enrichment, edits) idle background
     /// work steps aside. Loudness jobs and automation requests do not write.
-    private func updateLibraryWriteHold() {
-        let isWriting = activeLibraryTasks.contains { task in
+    private var hasActiveLibraryWriteTask: Bool {
+        activeLibraryTasks.contains { task in
             !task.state.isTerminal && task.kind != .loudnessAnalysis && task.kind != .automation
         }
-        backgroundWorkScheduler.setHold(.libraryWrite, active: isWriting)
+    }
+
+    private func updateLibraryWriteHold() {
+        backgroundWorkScheduler.setHold(.libraryWrite, active: hasActiveLibraryWriteTask)
     }
 
     private func applyReferencedScanStates(_ states: [UUID: ReferencedSourceScanState]) {
@@ -2389,8 +2392,13 @@ final class AppSessionHost: ObservableObject {
         UpdateCoordinator.shared.installationDidAbortHandler = { [weak self] in
             self?.resetTerminationPreparationAfterAbortedUpdate()
         }
+        UpdateCoordinator.shared.hasLibraryWorkBlockingInstallation = { [weak self] in
+            guard let self else { return false }
+            return self.hasActiveLibraryWriteTask
+                || self.activeLibraryBinding.activeSession?.hasPendingMutations == true
+        }
         AppDelegate.shouldCancelTerminationForPendingUpdateHandler = {
-            UpdateCoordinator.shared.isInstallReplyPending
+            UpdateCoordinator.shared.shouldCancelOrdinaryTermination()
         }
         AppDelegate.applicationShouldTerminateHandler = { [weak self] completion in
             guard let self else {
@@ -2694,6 +2702,7 @@ final class AppSessionHost: ObservableObject {
             AppDelegate.shouldCancelTerminationForPendingUpdateHandler = nil
             UpdateCoordinator.shared.terminationPreparationHandler = nil
             UpdateCoordinator.shared.installationDidAbortHandler = nil
+            UpdateCoordinator.shared.hasLibraryWorkBlockingInstallation = nil
         }
     }
 

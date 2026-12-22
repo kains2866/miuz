@@ -28,6 +28,10 @@
 	<string>$(UPDATE_PRIMARY_FEED_URL)</string>
 	<key>SUPublicEDKey</key>
 	<string>$(UPDATE_PUBLIC_ED_KEY)</string>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
 	<key>SURequireSignedFeed</key>
 	<true/>
 	<key>SUScheduledCheckInterval</key>

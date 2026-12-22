@@ -229,6 +229,7 @@ final class LibraryMutationCoordinator {
     }
 
     var isAcceptingMutations: Bool { acceptingMutations }
+    var hasPendingMutations: Bool { !operations.isEmpty }
 
     private func finish(_ operationID: UUID) {
         operations.removeValue(forKey: operationID)

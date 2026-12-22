@@ -65,6 +65,7 @@
 
 | 文档 | 核心关注点 |
 | --- | --- |
+| [应用内更新发布](update-release.md) | Sparkle 签名配置、DMG 和 ZIP 打包、隔离升级验收 |
 | [崩溃报告与分析](crash-reporting.md) | PLCrashReporter 进程崩溃捕获、两阶段客户端脱敏、Breadcrumb 追踪、GitHub Release dSYM 匹配与本地符号化 SOP |
 
 ---
