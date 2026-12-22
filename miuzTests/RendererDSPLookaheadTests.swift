@@ -116,6 +116,16 @@ final class RendererDSPLookaheadTests: XCTestCase {
         XCTAssertThrowsError(try source.nextChunk(maxFrames: 8192))
     }
 
+    func testMP3DirectSeekIntoUnverifiedTailStillThrows() throws {
+        let normal = try mp3Source(extraPackets: 0)
+        let source = try mp3Source(extraPackets: 1)
+        try source.seek(to: normal.totalFrames)
+        XCTAssertThrowsError(try source.nextChunk(maxFrames: 8192)) { error in
+            XCTAssertEqual((error as NSError).domain, NSOSStatusErrorDomain)
+            XCTAssertEqual((error as NSError).code, Int(kAudioFileEndOfFileError))
+        }
+    }
+
     private func mp3Source(extraPackets: UInt8, recoverTailEOF: Bool = true) throws -> AVFilePCMProvider {
         // Core Audio documents the past-EOF read error this fixture relies on in macOS 27.
         if #unavailable(macOS 27) { throw XCTSkip("The MP3 EOF fixture requires macOS 27 or later.") }
@@ -221,10 +231,17 @@ final class RendererDSPLookaheadTests: XCTestCase {
     }
 
     func testFLACTailRemainsStrictForOfflineReadsAndLargerShortfalls() throws {
-        let malformed = try writeFLACFixture(trailingJunk: true)
-        let offline = try AudioDecoderFactory.open(malformed).makeProvider()
-        XCTAssertEqual(try offline.nextChunk(maxFrames: 8192)?.frames, 4096)
-        XCTAssertThrowsError(try offline.nextChunk(maxFrames: 8192))
+        if #available(macOS 27, *) {
+            let malformed = try writeFLACFixture(trailingJunk: true)
+            let offline = try AudioDecoderFactory.open(malformed).makeProvider()
+            XCTAssertEqual(try offline.nextChunk(maxFrames: 8192)?.frames, 4096)
+            XCTAssertThrowsError(try offline.nextChunk(maxFrames: 8192))
+        }
+
+        let shortTruncated = try writeFLACFixture(trailingJunk: true, declaredFrames: 5057)
+        let shortPlayback = try AudioDecoderFactory.openPhysical(shortTruncated, recoverTailEOF: true).makeProvider()
+        XCTAssertEqual(try shortPlayback.nextChunk(maxFrames: 8192)?.frames, 4096)
+        XCTAssertThrowsError(try shortPlayback.nextChunk(maxFrames: 8192))
 
         let truncated = try writeFLACFixture(trailingJunk: true, declaredFrames: 8193)
         let playback = try AudioDecoderFactory.openPhysical(truncated, recoverTailEOF: true).makeProvider()

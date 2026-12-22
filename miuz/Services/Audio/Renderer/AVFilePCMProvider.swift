@@ -150,13 +150,13 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
         do {
             try file.read(into: buffer, frameCount: readCount)
         } catch {
-            guard let tail = try recoverPlaybackTail(at: absolutePosition, maxFrames: readCount, error: error as NSError)
+            guard let tail = recoverPlaybackTail(at: absolutePosition, maxFrames: readCount, error: error as NSError)
             else { throw error }
             return tail
         }
 
         if buffer.frameLength == 0 {
-            if let tail = try recoverPlaybackTail(at: absolutePosition, maxFrames: readCount, error: nil) { return tail }
+            if let tail = recoverPlaybackTail(at: absolutePosition, maxFrames: readCount, error: nil) { return tail }
             throw RendererPipelineError.sourceError(underlying: NSError(
                 domain: "AVFilePCMProvider", code: 3, userInfo: [
                     NSLocalizedDescriptionKey: "the decoder ended before the declared source range",
@@ -182,7 +182,7 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
         at position: AVAudioFramePosition,
         maxFrames: AVAudioFrameCount,
         error: NSError?
-    ) throws -> CanonicalPCM? {
+    ) -> CanonicalPCM? {
         let rangeEnd = rangeStart + rangeLength
         guard recoverTailEOF, rangeEnd == file.length, file.framePosition == position else { return nil }
         let stream = file.fileFormat.streamDescription.pointee
@@ -201,9 +201,15 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
 
         let tail: CanonicalPCM
         if isFLAC {
-            guard let decoded = try readFLACTail(at: position, frames: AVAudioFrameCount(remaining),
-                                                singlePacket: rangeEnd <= packetFrames),
-                  decoded.frames == Int(remaining) else { return nil }
+            let decoded: CanonicalPCM?
+            do {
+                decoded = try readFLACTail(at: position, frames: AVAudioFrameCount(remaining),
+                                           singlePacket: rangeEnd <= packetFrames)
+            } catch {
+                Log.warning("[RendererAudio] FLAC tail recovery failed: \(error.localizedDescription)", category: .audio)
+                return nil
+            }
+            guard let decoded, decoded.frames == Int(remaining) else { return nil }
             tail = decoded
         } else {
             // A seek only changes the cursor. Real PCM must have reached this
