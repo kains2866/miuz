@@ -111,12 +111,12 @@ final class RendererDSPLookaheadTests: XCTestCase {
     }
 
     func testMP3TailStillThrowsWhenPlaybackRecoveryIsDisabled() throws {
-        let source = try mp3Source(extraPackets: 1, recoverMP3TailEOF: false)
+        let source = try mp3Source(extraPackets: 1, recoverTailEOF: false)
         _ = try XCTUnwrap(source.nextChunk(maxFrames: 8192))
         XCTAssertThrowsError(try source.nextChunk(maxFrames: 8192))
     }
 
-    private func mp3Source(extraPackets: UInt8, recoverMP3TailEOF: Bool = true) throws -> AVFilePCMProvider {
+    private func mp3Source(extraPackets: UInt8, recoverTailEOF: Bool = true) throws -> AVFilePCMProvider {
         // Core Audio documents the past-EOF read error this fixture relies on in macOS 27.
         if #unavailable(macOS 27) { throw XCTSkip("The MP3 EOF fixture requires macOS 27 or later.") }
         // A generated 100 ms, 440 Hz mono tone (44.1 kHz, 32 kbit/s).
@@ -138,7 +138,194 @@ final class RendererDSPLookaheadTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp3")
         try data.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        return try AVFilePCMProvider(file: AVAudioFile(forReading: url), recoverMP3TailEOF: recoverMP3TailEOF)
+        return try AVFilePCMProvider(file: AVAudioFile(forReading: url), recoverTailEOF: recoverTailEOF)
+    }
+
+    func testFLACTailPreservesTheFinalSamplesThroughReadAheadAndSeek() throws {
+        let url = try writeFLACFixture(trailingJunk: true)
+        let source = try AudioDecoderFactory.openPhysical(url, recoverTailEOF: true).makeProvider()
+        let prefix = try XCTUnwrap(source.nextChunk(maxFrames: 8192))
+        XCTAssertEqual(prefix.frames, 4096)
+        XCTAssertTrue(prefix.data.allSatisfy { $0 == 0.25 })
+
+        let range = RendererDSPSourceRange(source: source, format: source.sourceDSPFormat,
+            presentationStartSeconds: 0, normalizationGain: 1, decodePosition: 4096)
+        let lookahead = try RendererDSPLookahead.read(frameCount: 128, format: source.sourceDSPFormat,
+            segmentIndex: 0, sourceFrame: 4096, segmentCount: 1, segmentAt: { _ in range })
+        XCTAssertEqual(lookahead?.data, [Float](repeating: -0.125, count: 128))
+        XCTAssertEqual(try source.nextChunk(maxFrames: 8192)?.data, [Float](repeating: -0.125, count: 960))
+        XCTAssertNil(try source.nextChunk(maxFrames: 8192))
+
+        try source.seek(to: 4096 + 128)
+        XCTAssertEqual(try source.nextChunk(maxFrames: 8192)?.data, [Float](repeating: -0.125, count: 832))
+        try source.seek(to: 0)
+        XCTAssertEqual(try source.nextChunk(maxFrames: 4096)?.data, prefix.data)
+    }
+
+    func testSinglePacketFLACWithTrailingJunkPreservesAllSamples() throws {
+        let url = try writeFLACFixture(.singlePacket, trailingJunk: true)
+        let source = try AudioDecoderFactory.openPhysical(url, recoverTailEOF: true).makeProvider()
+        XCTAssertEqual(try source.nextChunk(maxFrames: 8192)?.data, [Float](repeating: -0.125, count: 960))
+        XCTAssertNil(try source.nextChunk(maxFrames: 8192))
+
+        let directSeek = try AudioDecoderFactory.openPhysical(url, recoverTailEOF: true).makeProvider()
+        try directSeek.seek(to: 128)
+        XCTAssertEqual(try directSeek.nextChunk(maxFrames: 8192)?.data, [Float](repeating: -0.125, count: 832))
+    }
+
+    func testFLACRecoveryPreservesSurroundChannelOrder() throws {
+        let url = try writeFLACFixture(.surround, trailingJunk: true)
+        let source = try AudioDecoderFactory.openPhysical(url, recoverTailEOF: true).makeProvider()
+        let prefix = try XCTUnwrap(source.nextChunk(maxFrames: 4096))
+        let tail = try XCTUnwrap(source.nextChunk(maxFrames: 8192))
+        XCTAssertEqual(tail.frames, 960)
+        XCTAssertEqual(Array(prefix.data.prefix(6)), [0.125, 0.25, 0.375, 0.5, 0.625, 0.75])
+        XCTAssertEqual(tail.data, Array(prefix.data.prefix(960 * 6)))
+        XCTAssertNil(try source.nextChunk(maxFrames: 8192))
+    }
+
+    @MainActor
+    func testAdjacentCUERangesShareTheRecoveredFLACTailDuringReadAhead() async throws {
+        let url = try writeFLACFixture(trailingJunk: true)
+        let prep = AudioFilePreparationActor()
+        let groupID = UUID()
+        func prepareRange(number: Int, start: Int64, length: Int64) async throws -> PreparedAudioResource {
+            let selection = AudioMediaSelection(kind: .cue, groupID: groupID, trackNumber: number,
+                start: start, length: length, timeScale: 44_100)
+            return try await prep.prepare(AudioPrepRequest(
+                trackID: UUID(), locator: .managed(libraryRelativePath: url.lastPathComponent),
+                libraryPaths: LibraryPaths(rootURL: url.deletingLastPathComponent()),
+                authorizedSourceRoots: [:], titleForLog: "CUE track", mediaSelection: selection
+            ))
+        }
+        let head = try await prepareRange(number: 1, start: 0, length: 4096)
+        defer { head.lease.release() }
+        let tail = try await prepareRange(number: 2, start: 4096, length: 960)
+        defer { tail.lease.release() }
+        let first = head.file.makeProvider()
+        let second = tail.file.makeProvider()
+        let format = first.sourceDSPFormat
+        XCTAssertEqual(try first.nextChunk(maxFrames: 8192)?.frames, 4096)
+        let ranges = [
+            RendererDSPSourceRange(source: first, format: format, presentationStartSeconds: 0,
+                normalizationGain: 1, decodePosition: 4096),
+            RendererDSPSourceRange(source: second, format: format, presentationStartSeconds: 4096 / 44_100.0,
+                normalizationGain: 1, decodePosition: 0),
+        ]
+        let future = try RendererDSPLookahead.read(frameCount: 4, format: format,
+            segmentIndex: 0, sourceFrame: 4094, segmentCount: 2, segmentAt: { ranges[$0] })
+        XCTAssertEqual(future?.data, [0.25, 0.25, -0.125, -0.125])
+        XCTAssertNil(try first.nextChunk(maxFrames: 8192))
+        XCTAssertEqual(try second.nextChunk(maxFrames: 8192)?.data, [Float](repeating: -0.125, count: 960))
+        XCTAssertNil(try second.nextChunk(maxFrames: 8192))
+    }
+
+    func testFLACTailRemainsStrictForOfflineReadsAndLargerShortfalls() throws {
+        let malformed = try writeFLACFixture(trailingJunk: true)
+        let offline = try AudioDecoderFactory.open(malformed).makeProvider()
+        XCTAssertEqual(try offline.nextChunk(maxFrames: 8192)?.frames, 4096)
+        XCTAssertThrowsError(try offline.nextChunk(maxFrames: 8192))
+
+        let truncated = try writeFLACFixture(trailingJunk: true, declaredFrames: 8193)
+        let playback = try AudioDecoderFactory.openPhysical(truncated, recoverTailEOF: true).makeProvider()
+        XCTAssertEqual(try playback.nextChunk(maxFrames: 8192)?.frames, 4096)
+        XCTAssertThrowsError(try playback.nextChunk(maxFrames: 8192))
+
+        let directSeek = try AudioDecoderFactory.openPhysical(truncated, recoverTailEOF: true).makeProvider()
+        try directSeek.seek(to: 4224)
+        XCTAssertThrowsError(try directSeek.nextChunk(maxFrames: 8192))
+        let peek = try AudioDecoderFactory.openPhysical(truncated, recoverTailEOF: true).makeProvider()
+        XCTAssertThrowsError(try peek.peekChunk(at: 4224, maxFrames: 128, restoringTo: 0))
+    }
+
+    @MainActor
+    func testFLACTailAdvancesPlaybackQueueWithAndWithoutGaplessPrefetch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let malformed = try writeFLACFixture(.forPlayback, trailingJunk: true, in: root)
+        let clean = try writeFLACFixture(trailingJunk: false, in: root)
+        let paths = LibraryPaths(rootURL: root)
+        let first = Track(title: "FLAC with trailing bytes", libraryRelativePath: malformed.lastPathComponent)
+        let next = Track(title: "Next track", libraryRelativePath: clean.lastPathComponent)
+        let settings = AppSettings.shared
+        let previousGapless = settings.audioGaplessSchedulingEnabled
+        let previousVolume = settings.volume
+        defer {
+            settings.audioGaplessSchedulingEnabled = previousGapless
+            settings.volume = previousVolume
+        }
+        for gapless in [false, true] {
+            settings.audioGaplessSchedulingEnabled = gapless
+            let preferences = PreferenceStatsService()
+            let library = LocalLibraryService(paths: paths, preferenceStatsService: preferences)
+            let controller = SmartPlaybackController(
+                playbackHistoryStore: .inMemory(), preferenceStatsService: preferences, libraryService: library
+            )
+            let playback = AVAudioPlaybackService(smartController: controller, libraryPaths: paths)
+            playback.volume = 0
+            defer { playback.stop() }
+            let loadTrack = try XCTUnwrap(controller.onPlayTrack)
+            var explicitlyLoaded: [UUID] = []
+            controller.onPlayTrack = { track in
+                explicitlyLoaded.append(track.id)
+                loadTrack(track)
+            }
+
+            playback.playTracks([first, next], startingAt: 0, startPolicy: .forceShuffleTemporary)
+            let deadline = ContinuousClock.now + .seconds(6)
+            while playback.currentTrack?.id != next.id || !playback.isReadyForSeek,
+                  playback.lastPlaybackFailure == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertNil(playback.lastPlaybackFailure, "Gapless enabled: \(gapless)")
+            XCTAssertEqual(playback.currentTrack?.id, next.id, "Gapless enabled: \(gapless)")
+            XCTAssertTrue(playback.isReadyForSeek, "Gapless enabled: \(gapless)")
+            XCTAssertEqual(explicitlyLoaded, gapless ? [first.id] : [first.id, next.id])
+        }
+    }
+
+    private enum FLACFixture: String {
+        // Synthetic 24-bit mono FLAC. The final block contains 960 samples of -0.125.
+        case singlePacket = """
+        ZkxhQwAAACIQABAAAAAOAAAOCsRBcAAAA8DsYoDqrOdHgkC+kd2Sky9PhAAALg0AAABMYXZmNjIuMTIuMTAxAQAAABUAAABl
+        bmNvZGVyPUxhdmY2Mi4xMi4xMDH/+HkMAAO/MgEAAB83pA==
+        """
+        case twoPackets = """
+        ZkxhQwAAACIQABAAAAAMAAAOCsRBcAAAE8DoVyHlTbEuO2RkwZ9xqWOshAAALg0AAABMYXZmNjIuMTIuMTAxAQAAABUAAABl
+        bmNvZGVyPUxhdmY2Mi4xMi4xMDH/+MkMAMEBAAAJNdP/+HkMAQO/WQEAAB+16Q==
+        """
+        // Roughly two seconds of silence, giving the player time to prefetch.
+        case forPlayback = """
+        ZkxhQwAAACIQABAAAAAMAAAOCsRBcAABU9hUd1xi2J3EjR1lK9CYriRYhAAALg0AAABMYXZmNjIuMTIuMTAxAQAAABUAAA
+        BlbmNvZGVyPUxhdmY2Mi4xMi4xMDH/+MkMAMEAAAAAoeb/+MkMAcYAAAAA2I7/+MkMAs8AAAAAUzb/+MkMA8gAAAAAKl7/
+        +MkMBN0AAAAAxEP/+MkMBdoAAAAAvSv/+MkMBtMAAAAANpP/+MkMB9QAAAAAT/v/+MkMCPkAAAAAaqz/+MkMCf4AAAAAE8
+        T/+MkMCvcAAAAAmHz/+MkMC/AAAAAA4RT/+MkMDOUAAAAADwn/+MkMDeIAAAAAdmH/+MkMDusAAAAA/dn/+MkMD+wAAAAA
+        hLH/+MkMELEAAAAAt3f/+MkMEbYAAAAAzh//+MkMEr8AAAAARaf/+MkME7gAAAAAPM//+MkMFK0AAAAA0tL/+HkMFQPXTw
+        AAAACnKg==
+        """
+        // Distinct values in each 5.1 channel make reordering visible.
+        case surround = """
+        ZkxhQwAAACIQABAAAAAgAAAiCsRLcAAAE8CZPgIYtFoVcS7hF6HwwAVIhAAAWA0AAABMYXZmNjIuMTIuMTAxAgAAABUAAA
+        BlbmNvZGVyPUxhdmY2Mi4xMi4xMDEmAAAAV0FWRUZPUk1BVEVYVEVOU0lCTEVfQ0hBTk5FTF9NQVNLPTB4M2b/+MlcAM0B
+        AAARAQAACQEAABMBAAAFAQAAFQEAAAuDz//4eVwBA7+lAQAAEQEAAAkBAAATAQAABQEAABUBAAALelU=
+        """
+    }
+
+    private func writeFLACFixture(_ fixture: FLACFixture = .twoPackets, trailingJunk: Bool,
+                                  declaredFrames: UInt32? = nil,
+                                  in directory: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        var data = try XCTUnwrap(Data(base64Encoded: fixture.rawValue, options: .ignoreUnknownCharacters))
+        if let declaredFrames {
+            data.replaceSubrange(22..<26, with: withUnsafeBytes(of: declaredFrames.bigEndian, Array.init))
+        }
+        if trailingJunk { data.append(contentsOf: "0123456789abcde".utf8) }
+        let url = directory.appendingPathComponent("\(UUID()).flac")
+        try data.write(to: url)
+        if directory == FileManager.default.temporaryDirectory {
+            addTeardownBlock { try FileManager.default.removeItem(at: url) }
+        }
+        return url
     }
 
     func testAVFilePeekReusesPrefixAndRestoresRandomReplay() throws {

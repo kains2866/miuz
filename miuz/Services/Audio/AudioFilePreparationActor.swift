@@ -62,15 +62,16 @@ actor AudioFilePreparationActor {
     private var programDecoders: [String: CachedDecoder] = [:]
 
     private func openDecoder(_ url: URL, selection: AudioMediaSelection?) throws -> AudioDecoderResource {
-        guard let selection else { return try AudioDecoderFactory.openPhysical(url, recoverMP3TailEOF: true) }
+        guard let selection else { return try AudioDecoderFactory.openPhysical(url, recoverTailEOF: true) }
         let fingerprint = try ReferencedFileIdentityProvider().fingerprint(for: url)
         let key = "\(url.standardizedFileURL.path)|\(fingerprint.fileSize)|\(fingerprint.modifiedAt)|\(selection.area ?? -1)"
         programDecoders = programDecoders.filter { $0.value.resource != nil }
         if let resource = programDecoders[key]?.resource { return try resource.selecting(selection) }
         // Selection is applied after opening the physical program so adjacent
-        // tracks can retain its conversion history.
+        // tracks can retain its conversion history. Tail recovery uses that
+        // same physical endpoint.
         let physicalSelection = selection.kind == .sacd ? selection : nil
-        let resource = try AudioDecoderFactory.openPhysical(url, selection: physicalSelection)
+        let resource = try AudioDecoderFactory.openPhysical(url, selection: physicalSelection, recoverTailEOF: true)
         programDecoders[key] = CachedDecoder(resource)
         return try resource.selecting(selection)
     }
