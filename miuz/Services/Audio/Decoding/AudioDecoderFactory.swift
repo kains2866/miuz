@@ -174,7 +174,7 @@ nonisolated enum AudioDecoderFactory {
     static func openPhysical(
         _ url: URL,
         selection: AudioMediaSelection? = nil,
-        recoverMP3TailEOF: Bool = false
+        recoverTailEOF: Bool = false
     ) throws -> AudioDecoderResource {
         let ext = url.pathExtension.lowercased()
         let resource: AudioDecoderResource
@@ -194,7 +194,7 @@ nonisolated enum AudioDecoderFactory {
             let format = file.processingFormat
             guard file.length > 0, format.sampleRate.isFinite, format.sampleRate > 0,
                   format.channelCount > 0 else { throw AudioDecodingError.invalidRange }
-            let provider = AVFilePCMProvider(file: file, recoverMP3TailEOF: recoverMP3TailEOF)
+            let provider = AVFilePCMProvider(file: file, recoverTailEOF: recoverTailEOF)
             let description = file.fileFormat.streamDescription.pointee
             let codec = codecName(for: description.mFormatID) ?? ext.uppercased()
             var bits = Int(description.mBitsPerChannel)

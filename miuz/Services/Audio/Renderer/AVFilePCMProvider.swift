@@ -23,9 +23,11 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
     private let dspFormat: DSPAudioFormat
     private let rangeStart: AVAudioFramePosition
     private let rangeLength: AVAudioFramePosition
-    private let recoverMP3TailEOF: Bool
+    private let recoverTailEOF: Bool
     private var currentPosition: AVAudioFramePosition = 0
-    private var decodedEndFrame: AVAudioFramePosition?
+    private var furthestDecodedFrame: AVAudioFramePosition = 0
+    private var recoveredTail: (startFrame: AVAudioFramePosition, pcm: CanonicalPCM)?
+    private static let maximumPaddedTailSeconds = 0.1
     private var decodeBuffer: AVAudioPCMBuffer?
     private var lastDecodedChunk: (start: AVAudioFramePosition, pcm: CanonicalPCM)?
     /// Physically decoded past currentPosition, but not consumed by nextChunk.
@@ -36,10 +38,10 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
         file: AVAudioFile,
         startingFrame: AVAudioFramePosition = 0,
         frameCount: AVAudioFrameCount? = nil,
-        recoverMP3TailEOF: Bool = false
+        recoverTailEOF: Bool = false
     ) {
         self.file = file
-        self.recoverMP3TailEOF = recoverMP3TailEOF
+        self.recoverTailEOF = recoverTailEOF
         self.processingFormat = file.processingFormat
         let processingDSPFormat = CMSampleBufferFactory.dspAudioFormat(from: file.processingFormat)
         let fileDSPFormat = CMSampleBufferFactory.dspAudioFormat(from: file.fileFormat)
@@ -119,17 +121,22 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
 
     private func decode(frames: AVAudioFrameCount, at position: AVAudioFramePosition) throws -> CanonicalPCM {
         let absolutePosition = rangeStart + position
-        if let decodedEndFrame, absolutePosition >= decodedEndFrame {
-            return silentPCM(frames: frames)
+        var readCount = frames
+        if let tail = recoveredTail {
+            let offset = absolutePosition - tail.startFrame
+            if offset >= 0 {
+                return tail.pcm.slice(frameOffset: Int(offset), frameCount: Int(frames))
+            }
+            readCount = AVAudioFrameCount(min(Int64(frames), -offset))
         }
 
         let buffer: AVAudioPCMBuffer
-        if let decodeBuffer, decodeBuffer.frameCapacity >= frames {
+        if let decodeBuffer, decodeBuffer.frameCapacity >= readCount {
             buffer = decodeBuffer
         } else {
             guard let allocated = AVAudioPCMBuffer(
                 pcmFormat: processingFormat,
-                frameCapacity: frames
+                frameCapacity: readCount
             ) else {
                 throw RendererPipelineError.sourceError(
                     underlying: NSError(domain: "AVFilePCMProvider", code: 1, userInfo: [
@@ -141,28 +148,21 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
             buffer = allocated
         }
         do {
-            try file.read(into: buffer, frameCount: frames)
+            try file.read(into: buffer, frameCount: readCount)
         } catch {
-            guard recoverMP3TailEOF else { throw error }
-            let errorInfo = error as NSError
-            let stream = file.fileFormat.streamDescription.pointee
-            let rangeEnd = rangeStart + rangeLength
-            let remaining = rangeEnd - absolutePosition
-            guard errorInfo.domain == NSOSStatusErrorDomain,
-                  errorInfo.code == Int(kAudioFileEndOfFileError),
-                  stream.mFormatID == kAudioFormatMPEGLayer3,
-                  rangeEnd == file.length,
-                  remaining > 0, remaining <= Int64(stream.mFramesPerPacket),
-                  file.framePosition == absolutePosition else {
-                throw error
-            }
-
-            // Core Audio can declare a slightly longer MP3 tail than it decodes.
-            // Keep the renderer's duration and DSP lookahead on the same timeline.
-            decodedEndFrame = absolutePosition
-            return silentPCM(frames: frames)
+            guard let tail = recoverPlaybackTail(at: absolutePosition, maxFrames: readCount, error: error as NSError)
+            else { throw error }
+            return tail
         }
 
+        if buffer.frameLength == 0 {
+            if let tail = recoverPlaybackTail(at: absolutePosition, maxFrames: readCount, error: nil) { return tail }
+            throw RendererPipelineError.sourceError(underlying: NSError(
+                domain: "AVFilePCMProvider", code: 3, userInfo: [
+                    NSLocalizedDescriptionKey: "the decoder ended before the declared source range",
+                ]
+            ))
+        }
         guard let canonical = CMSampleBufferFactory.canonicalize(
             buffer,
             channelCount: sourceChannelCount,
@@ -174,19 +174,93 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
                 ])
             )
         }
-        guard canonical.frames > 0 else {
-            throw RendererPipelineError.sourceError(underlying: NSError(
-                domain: "AVFilePCMProvider", code: 3, userInfo: [
-                    NSLocalizedDescriptionKey: "the decoder ended before the declared source range",
-                ]
-            ))
-        }
+        furthestDecodedFrame = max(furthestDecodedFrame, absolutePosition + Int64(canonical.frames))
         return canonical
     }
 
-    private func silentPCM(frames: AVAudioFrameCount) -> CanonicalPCM {
-        CanonicalPCM(frames: Int(frames), channelCount: sourceChannelCount, sampleRate: sourceSampleRate,
-                     data: [Float](repeating: 0, count: Int(frames) * sourceChannelCount))
+    private func recoverPlaybackTail(
+        at position: AVAudioFramePosition,
+        maxFrames: AVAudioFrameCount,
+        error: NSError?
+    ) -> CanonicalPCM? {
+        let rangeEnd = rangeStart + rangeLength
+        guard recoverTailEOF, rangeEnd == file.length, file.framePosition == position else { return nil }
+        let stream = file.fileFormat.streamDescription.pointee
+        let packetFrames = Int64(stream.mFramesPerPacket)
+        let remaining = rangeEnd - position
+        guard remaining > 0, remaining <= packetFrames else { return nil }
+
+        let reachedEOF = error == nil || (error?.domain == NSOSStatusErrorDomain
+            && error?.code == Int(kAudioFileEndOfFileError))
+        let isFLAC = stream.mFormatID == kAudioFormatFLAC
+        // With a single FLAC block and trailing bytes, Core Audio can fail to
+        // determine its packet size. In that case require a complete decode.
+        let unknownFLACPacketSize = isFLAC && (error?.domain == "com.apple.coreaudio.avfaudio"
+            || error?.domain == NSOSStatusErrorDomain) && error?.code == Int(kExtAudioFileError_MaxPacketSizeUnknown)
+        guard reachedEOF || unknownFLACPacketSize else { return nil }
+
+        let tail: CanonicalPCM
+        if isFLAC {
+            let decoded: CanonicalPCM?
+            do {
+                decoded = try readFLACTail(at: position, frames: AVAudioFrameCount(remaining),
+                                           singlePacket: rangeEnd <= packetFrames)
+            } catch {
+                Log.warning("[RendererAudio] FLAC tail recovery failed: \(error.localizedDescription)", category: .audio)
+                return nil
+            }
+            guard let decoded, decoded.frames == Int(remaining) else { return nil }
+            tail = decoded
+        } else {
+            // A seek only changes the cursor. Real PCM must have reached this
+            // point before a declared shortfall can be filled with silence.
+            guard position > 0, position == furthestDecodedFrame,
+                  Double(remaining) <= sourceSampleRate * Self.maximumPaddedTailSeconds else { return nil }
+            tail = CanonicalPCM(frames: Int(remaining), channelCount: sourceChannelCount, sampleRate: sourceSampleRate,
+                                data: Array(repeating: 0, count: Int(remaining) * sourceChannelCount))
+            Log.warning("[RendererAudio] padded \(remaining) frames at decoder EOF", category: .audio)
+        }
+        // Keep reads, seeks and DSP lookahead on the declared timeline.
+        recoveredTail = (position, tail)
+        return tail.slice(frameOffset: 0, frameCount: Int(maxFrames))
+    }
+
+    private func readFLACTail(
+        at position: AVAudioFramePosition,
+        frames: AVAudioFrameCount,
+        singlePacket: Bool
+    ) throws -> CanonicalPCM? {
+        // A container can carry several FLAC streams and the two decoders can
+        // select different ones. A native FLAC file has one audio stream.
+        let header = try FileHandle(forReadingFrom: file.url)
+        defer { try? header.close() }
+        guard try header.read(upToCount: 4) == Data("fLaC".utf8) else { return nil }
+        let source = try NativeAudioPCMProvider(url: file.url, area: -1, track: 1)
+        guard source.totalFrames == file.length, source.sourceSampleRate == sourceSampleRate,
+              source.sourceChannelCount == sourceChannelCount else { return nil }
+        if sourceChannelCount > 1 {
+            let nativeFormat = source.sourceDSPFormat
+            guard nativeFormat.hasIdentifiedChannelMap, dspFormat.hasIdentifiedChannelMap,
+                  let nativeLabels = nativeFormat.channelLabels else { return nil }
+            // The codec bridge uses WAVE labels for FLAC back and side pairs.
+            // Core Audio can spell those same positions as rear and surround.
+            let coreAudioLabels = nativeLabels.map { label in
+                switch label {
+                case kAudioChannelLabel_LeftSurround: kAudioChannelLabel_RearSurroundLeft
+                case kAudioChannelLabel_RightSurround: kAudioChannelLabel_RearSurroundRight
+                case kAudioChannelLabel_LeftSurroundDirect: kAudioChannelLabel_LeftSurround
+                case kAudioChannelLabel_RightSurroundDirect: kAudioChannelLabel_RightSurround
+                default: label
+                }
+            }
+            guard dspFormat.channelLabels == nativeLabels || dspFormat.channelLabels == coreAudioLabels else { return nil }
+        }
+        // A one-packet FLAC need not have seek points. Decode it from the
+        // beginning so a seek into that packet can still recover samples.
+        let offset = singlePacket ? Int(position) : 0
+        if !singlePacket { try source.seek(to: position) }
+        return try source.nextChunk(maxFrames: frames + AVAudioFrameCount(offset))?
+            .slice(frameOffset: offset, frameCount: Int(frames))
     }
 
     func peekChunk(
@@ -262,7 +336,7 @@ nonisolated final class AVFilePCMProvider: RendererPCMProvider, @unchecked Senda
     }
 
     private func setDecoderPosition(_ position: AVAudioFramePosition) {
-        file.framePosition = min(position, decodedEndFrame ?? position)
+        file.framePosition = min(position, recoveredTail?.startFrame ?? position)
     }
 
     func setDSPReadAheadEnabled(_ enabled: Bool) {
