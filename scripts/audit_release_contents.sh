@@ -360,6 +360,11 @@ scan_app_bundles() {
     [[ -d "$app" ]] || { echo "ERROR: app bundle not found: $app" >&2; exit 2; }
     while IFS= read -r -d '' path; do
       relative="${path#"$app"/}"
+      # Public AM skin preview from the upstream skin package (2823b90d).
+      if [[ "$relative" == 'Contents/Resources/BundledSkins/am/preview.png' &&
+            $(git hash-object --no-filters "$path") == 3ec143b2c531581ea690570dde0b3168b209afa9 ]]; then
+        continue
+      fi
       risk="$(artifact_risk "$relative" || true)"
       if [[ -n "$risk" ]]; then
         record_failure 'app-bundle' "$app" '-' "$relative" "$risk"
