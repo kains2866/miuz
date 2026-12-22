@@ -1,12 +1,12 @@
 {
-  "latestVersion": "2.6.1",
-  "build_number": 30,
-  "releaseURL": "https://github.com/kains2866/miuz/releases/tag/v2.6.1",
-  "notes": "miuz 2.6.1（构建 30）适用于 Apple Silicon（arm64），macOS 26 或更高版本。修复 macOS 26+/27 上 AppKit 自动 Observation 追踪引发的主窗口布局死循环崩溃，隔离拆分视图布局期间的 UIState 镜像写入，并同步脚本与发布流程维护项。",
-  "version": "2.6.1",
-  "build": "30",
+  "latestVersion": "2.6.2",
+  "build_number": 31,
+  "releaseURL": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.2",
+  "notes": "miuz 2.6.2（构建 31）适用于 Apple Silicon（arm64），macOS 26 或更高版本。加入 miuz 自有的签名应用内更新，并修复部分 FLAC 文件最后一个音频包的播放异常。2.6.1 及更早的版本需手动安装一次此 DMG。",
+  "version": "2.6.2",
+  "build": "31",
   "channel": "production",
-  "release_notes_url": "https://github.com/kains2866/miuz/releases/tag/v2.6.1",
-  "dmg_url": "https://github.com/kains2866/miuz/releases/download/v2.6.1/miuz-2.6.1-macOS-arm64.dmg",
-  "generated_at": "2026-12-11T04:35:00Z"
+  "release_notes_url": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.2",
+  "dmg_url": "https://github.com/kains2866/miuz-releases/releases/download/v2.6.2/miuz-2.6.2-macOS-arm64.dmg",
+  "generated_at": "2026-12-22T05:06:56Z"
 }
