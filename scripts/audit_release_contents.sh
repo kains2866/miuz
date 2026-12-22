@@ -314,7 +314,8 @@ scan_history() {
           else if (lower ~ /(^|\/)bkthemes(\/|$)/) risk = "art-master-or-theme"
           else if (lower ~ /(^|\/)bkart\.bundle(\/|$)/) risk = "art-bundle"
           else if (lower ~ /(^|\/)scripts\/encrypt_art_assets\.swift$/ || lower ~ /(^|\/)scripts\/encrypted_asset_allowlist\.json$/) risk = "art-encryption-tooling"
-          else if (lower ~ /(^|\/)privateartruntimeloader\.swift$/ || lower == "miuz/skins/scenev2/skingpubokeh.metal") risk = ""
+          # The repository rename moved the public fallback shader without changing its contents.
+          else if (lower ~ /(^|\/)privateartruntimeloader\.swift$/ || lower == "miuz/skins/scenev2/skingpubokeh.metal" || lower == "kmgccc_player/skins/scenev2/skingpubokeh.metal") risk = ""
           else if (lower ~ /bokeh.*\.met(al|allib)$/ || lower ~ /(^|\/)bokehtransition\/.*\.met(al|allib)$/ || lower ~ /(^|\/)privateshaders(\/|$)/ || lower ~ /(^|\/)privatebokeh(\/|$)/) risk = "bokeh-metal-library"
           else if (lower ~ /privateart|private_art|privateartwork|private_artwork|privateassets|private_assets/) risk = "legacy-art-path"
           else if (lower ~ /(bokeh|bktheme|bkart|encryptedart|privateart).*(backup|archive|copy|old|orig)/ || lower ~ /(backup|archive|copy|old|orig).*(bokeh|bktheme|bkart|encryptedart|privateart)/) risk = "art-material-backup-or-archive"
