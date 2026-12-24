@@ -37,6 +37,7 @@ nonisolated struct ImportEnrichmentItemState: Sendable {
     var libraryCompletionParts: Set<ImportEnrichmentPart> = []
     private var partStates: [ImportEnrichmentPart: ImportEnrichmentPartState] = [:]
     private var partAttempts: [ImportEnrichmentPart: Int] = [:]
+    private var reasons: [ImportEnrichmentPart: EnrichmentFindingReason] = [:]
 
     init(
         trackID: UUID,
@@ -58,8 +59,18 @@ nonisolated struct ImportEnrichmentItemState: Sendable {
         partStates[part] ?? .skipped
     }
 
-    mutating func setState(_ state: ImportEnrichmentPartState, for part: ImportEnrichmentPart) {
+    mutating func setState(_ state: ImportEnrichmentPartState, for part: ImportEnrichmentPart,
+                           reason: EnrichmentFindingReason? = nil) {
         partStates[part] = state
+        reasons[part] = reason
+    }
+
+    var reviewRow: EnrichmentReviewRow? {
+        guard hasTerminalFailure else { return nil }
+        let findings = Dictionary(uniqueKeysWithValues: failedParts.map { part in
+            (part, reasons[part] ?? (state(for: part) == .noResults ? .unmatched : .lookupFailed))
+        })
+        return EnrichmentReviewRow(id: trackID, title: title, artist: artist, findings: findings)
     }
 
     func hasRecordedState(for part: ImportEnrichmentPart) -> Bool {
@@ -82,9 +93,7 @@ nonisolated struct ImportEnrichmentItemState: Sendable {
         partStates.values.allSatisfy(\.isTerminal)
     }
 
-    /// Only the two primary parts — lyrics and cover — decide whether a
-    /// track counts as failed. Metadata/artist/album lookups are
-    /// best-effort bonuses and never flip the row to failed.
+    /// Full-library and resumable import tasks include catalog findings too.
     var hasTerminalFailure: Bool {
         !failedParts.isEmpty
     }

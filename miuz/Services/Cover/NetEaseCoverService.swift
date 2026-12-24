@@ -68,8 +68,10 @@ final class NetEaseCoverService: NetEaseCoverServiceProtocol {
             }
         }
 
+        try Task.checkCancellation()
         guard !candidates.isEmpty else {
-            throw NetEaseCoverError.noResults
+            // searchAlbumResults already distinguishes an empty search from failed downloads.
+            throw NetEaseCoverError.imageDownloadFailed(underlying: CoverDownloadError.invalidImageData)
         }
 
         // Sort by resolution descending (highest first)

@@ -29,6 +29,9 @@ internal struct ImportEnrichmentSnapshot: Sendable {
 
     var albumScope: String? = nil
     var albumArtist: String? = nil
+    var releaseMBID: String? = nil
+    var upgradingCover = false
+    var canDiscoverAlbum = true
 
     var needsArtistMetadata: Bool { !artistMetadataNames.isEmpty }
     var needsArtistArtwork: Bool { !artistArtworkNames.isEmpty }
@@ -163,14 +166,16 @@ final class ImportImmediateEnrichmentEngine {
                 album: record.track.album,
                 duration: record.track.duration > 0 ? record.track.duration : nil,
                 needsLyrics: record.needsLyricsEnrichment,
-                needsCover: record.needsCoverEnrichment,
+                needsCover: record.needsCoverEnrichment && record.track.allowsCoverEnrichment,
                 needsTrackMetadata: record.needsTrackMetadataEnrichment,
                 artistMetadataNames: artistMetadataNames,
                 needsAlbumMetadata: needsAlbumMetadata,
                 artistArtworkNames: artistArtworkNames,
                 needsAlbumArtwork: needsAlbumArtwork,
                 albumScope: record.track.audioProgramLookupScope,
-                albumArtist: record.track.mediaSelection?.albumArtist ?? record.track.albumArtist
+                albumArtist: record.track.audioProgramAlbum?.artist ?? record.track.albumArtist,
+                releaseMBID: record.track.musicBrainzReleaseID, upgradingCover: record.track.hasArtwork,
+                canDiscoverAlbum: !record.track.isMetadataFieldManual("album") && record.track.mediaSelection == nil
             ))
         }
         let recordsByTrackID = Dictionary(
@@ -492,7 +497,7 @@ final class ImportImmediateEnrichmentEngine {
             }
 
             if let program, case .completed(let data) = output.coverOutcome,
-               recordsByTrackID[output.trackID]?.track.artworkIsUserSelected != true {
+               recordsByTrackID[output.trackID]?.track.allowsCoverEnrichment == true {
                 _ = await applyAlbumArtworkData(data, album: effectiveAlbum, artist: program.artist, program: program)
                 recordsByTrackID[output.trackID]?.track.artworkData = nil
             }
@@ -576,12 +581,15 @@ final class ImportImmediateEnrichmentEngine {
                 amllDBService: amllDBService
             )
             : nil
-        async let coverOutcome: ImportCoverLookupOutcome? = snapshot.needsCover
+        let awaitAlbum = snapshot.needsCover && snapshot.needsTrackMetadata && snapshot.canDiscoverAlbum
+            && !snapshot.upgradingCover && LibraryNormalization.isUnknownAlbum(snapshot.album)
+        async let coverOutcome: ImportCoverLookupOutcome? = snapshot.needsCover && !awaitAlbum
             ? ImportEnrichmentWorker.fetchCover(
                 title: snapshot.title,
                 artist: snapshot.albumScope == nil ? snapshot.artist : (snapshot.albumArtist ?? snapshot.artist),
                 album: snapshot.album,
                 duration: snapshot.duration,
+                albumArtist: snapshot.albumArtist, releaseMBID: snapshot.releaseMBID, upgrading: snapshot.upgradingCover,
                 qqMusicCoverService: qqMusicCoverService,
                 albumPool: albumLookups, albumScope: snapshot.albumScope
             )
@@ -625,14 +633,25 @@ final class ImportImmediateEnrichmentEngine {
             ? MetadataEnrichmentWorker.fetchAlbumArtwork(
                 album: snapshot.album,
                 artist: snapshot.albumScope == nil ? snapshot.artist : (snapshot.albumArtist ?? snapshot.artist),
-                qqMusicCoverService: qqMusicCoverService,
+                releaseMBID: snapshot.releaseMBID, qqMusicCoverService: qqMusicCoverService,
                 albumPool: albumLookups, albumScope: snapshot.albumScope
             )
             : nil
 
         let resolvedLyricOutcome = await lyricOutcome
-        let resolvedCoverOutcome = await coverOutcome
+        var resolvedCoverOutcome = await coverOutcome
         let resolvedTrackMetadataOutcome = await trackMetadataOutcome
+        // Wait for a possible album name before spending the one cover lookup budget.
+        if awaitAlbum, !Task.isCancelled, (try? await cancellationToken.checkCancellation()) != nil {
+            var album = snapshot.album
+            if case .completed(let detail) = resolvedTrackMetadataOutcome,
+               let found = detail.album, !LibraryNormalization.isUnknownAlbum(found) { album = found }
+            resolvedCoverOutcome = await ImportEnrichmentWorker.fetchCover(
+                title: snapshot.title, artist: snapshot.artist, album: album, duration: snapshot.duration,
+                albumArtist: snapshot.albumArtist, releaseMBID: snapshot.releaseMBID,
+                qqMusicCoverService: qqMusicCoverService
+            )
+        }
         let resolvedArtistMetadataResults = await artistMetadataResults
         let resolvedAlbumMetadataOutcome = await albumMetadataOutcome
         let resolvedArtistArtworkResults = await artistArtworkResults
@@ -703,7 +722,7 @@ final class ImportImmediateEnrichmentEngine {
         if let coverOutcome = output.coverOutcome {
             switch coverOutcome {
             case .completed(let artworkData):
-                let canReplace = record.track.artworkIsUserSelected != true && (!record.track.hasArtwork || record.track.artworkNeedsUpgrade)
+                let canReplace = record.track.allowsCoverEnrichment && (!record.track.hasArtwork || record.track.artworkNeedsUpgrade)
                 let replaced = canReplace && ArtworkDataNormalizer.isHigherResolution(
                     artworkData,
                     than: record.track.loadArtworkDataIfNeeded()
@@ -715,7 +734,7 @@ final class ImportImmediateEnrichmentEngine {
                     detailParts.append("封面已补全")
                 }
                 record.track.artworkNeedsUpgrade = false
-            case .noResults:
+            case .noResults, .ambiguous:
                 record.track.artworkNeedsUpgrade = false
                 if !record.track.hasArtwork {
                     stats.noResults += 1
@@ -799,7 +818,7 @@ final class ImportImmediateEnrichmentEngine {
             case .completed:
                 stats.albumArtworkSuccess += 1
                 detailParts.append("专辑封面已补全")
-            case .noResults:
+            case .noResults, .ambiguous:
                 stats.noResults += 1
                 detailParts.append("未找到专辑封面")
             case .failed:

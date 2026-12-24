@@ -1,10 +1,87 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import miuz
 
 @MainActor
 final class MusicSettingsRenderTests: XCTestCase {
+    func testReviewFiltersAndRetriesOnlyVisibleSelectedSongCovers() {
+        let rows = reviewFixture()
+        var filter = EnrichmentReviewFilter()
+        XCTAssertEqual(filter.visible(rows).count, 399)
+        filter.query = "  singer  "
+        XCTAssertEqual(filter.visible(rows).map(\.id), rows.prefix(4).map(\.id))
+        let selected = Set(rows.prefix(4).map(\.id))
+        XCTAssertEqual(filter.retryIDs(in: rows, selection: selected), [rows[1].id])
+        filter.part = .lyrics
+        XCTAssertEqual(filter.visible(rows).map(\.id), rows.prefix(2).map(\.id))
+        filter.part = .albumArtwork
+        XCTAssertEqual(filter.visible(rows).map(\.id), [rows[3].id])
+        XCTAssertTrue(filter.retryIDs(in: rows, selection: selected).isEmpty)
+        filter.query = "歌曲 2 긴"
+        XCTAssertTrue(filter.visible(rows).isEmpty)
+        filter.part = .motionArtwork
+        XCTAssertEqual(filter.visible(rows).map(\.id), [rows[2].id])
+    }
+
+    func testReviewRendersFullAndEmptyListsInBothAppearances() async throws {
+        let rows = reviewFixture()
+        let original = ThemeStore.shared.colorScheme
+        defer { ThemeStore.shared.updateColorScheme(original) }
+        for scheme in [ColorScheme.light, .dark] {
+            ThemeStore.shared.colorScheme = scheme
+            await ThemeStore.shared.refreshPalette(reason: "reviewRenderTest")
+            XCTAssertEqual(ThemeStore.shared.palette?.scheme, scheme)
+            for sample in [rows, []] {
+                let root = EnrichmentReviewList(rows: sample, selection: .constant([rows[1].id]))
+                    .environmentObject(ThemeStore.shared)
+                    .frame(width: 480, height: 300)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .environment(\.colorScheme, scheme)
+                let hosting = NSHostingView(rootView: root)
+                hosting.frame = NSRect(x: 0, y: 0, width: 480, height: 300)
+                hosting.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                XCTAssertGreaterThan(png.count, 1000)
+                let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+                attachment.name = "review-\(scheme)-\(sample.count)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+    }
+
+    func testEnrichmentPanelClosesOnLibrarySwitch() throws {
+        final class Session { @Published var generation: UInt64 = 1 }
+        let session = Session()
+        let fixture = try makeEnrichmentStatusFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let panel = EnrichmentStatusDialogPresenter.present(
+            service: fixture.service, libraryGeneration: session.$generation, onEdit: { _ in }
+        )
+        defer { panel.close() }
+        XCTAssertNotNil(panel.contentView?.subviews.first)
+        session.generation += 1
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.delegate)
+    }
+
+    private func reviewFixture() -> [EnrichmentReviewRow] {
+        let findings: [[ImportEnrichmentPart: EnrichmentFindingReason]] = [
+            [.lyrics: .unknown], [.lyrics: .ambiguous, .cover: .unmatched],
+            [.motionArtwork: .lookupFailed], [.albumArtwork: .saveFailed]
+        ]
+        return (0..<399).map { index in
+            EnrichmentReviewRow(
+                id: UUID(), title: "歌曲 \(index) " + String(repeating: "긴 노래 제목 ", count: 8),
+                artist: index < 4 ? "Singer" : "艺人", findings: findings[index % 4]
+            )
+        }
+    }
+
     func testNativeEnrichmentStatusContentDoesNotRenderAnInnerSurface() throws {
         let fixture = try makeEnrichmentStatusFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }

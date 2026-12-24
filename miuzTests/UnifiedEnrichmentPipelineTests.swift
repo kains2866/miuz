@@ -5,8 +5,146 @@ import XCTest
 
 @MainActor
 final class UnifiedEnrichmentPipelineTests: XCTestCase {
+    private func cover(_ source: CoverSource = .qqmusic, album: String = "Record", artist: String = "Band",
+                       title: String? = nil, corrupt: Bool = false) throws -> CoverCandidate {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        return CoverCandidate(imageData: corrupt ? Data([0]) : data, source: source, sourceItemId: "123",
+            matchedTitle: title, matchedArtist: artist, matchedAlbum: album)
+    }
+
+    func testMissingCoverStopsAfterTrustedSmallCover() async throws {
+        let image = try cover()
+        let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "Record",
+            albumArtist: nil, duration: 200) { provider, query in
+                XCTAssertEqual(query.title, "Song")
+                XCTAssertEqual(query.album, "Record")
+                XCTAssertFalse(provider == .deezer || provider == .archive)
+                return provider == .qq ? [image] : []
+            }
+        guard case .matched(let best) = result else { return XCTFail("Expected a small cover") }
+        XCTAssertEqual(best.imageData, image.imageData)
+    }
+
+    func testMissingCoverRecoversAlbumArtistAndChecksOriginalRecording() async throws {
+        let image = try cover()
+        let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Guest", album: "Record",
+            albumArtist: "Band", duration: 200) { provider, query in
+                provider == .qq && query.title == nil && query.artist == "Band" && query.album == "Record" ? [image] : []
+            }
+        guard case .matched = result else { return XCTFail("Expected album fallback") }
+        for conflict in [try cover(album: "Record (Live)", title: "Song"), try cover(album: "", title: "Song"),
+                         try cover(artist: "Other"), try cover(.sacad)] {
+            let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "Record",
+                albumArtist: nil, duration: 200) { provider, query in
+                    if provider == .archive { throw URLError(.timedOut) }
+                    return provider == .qq && query.album.isEmpty ? [conflict] : []
+                }
+            guard case .ambiguous = result else { return XCTFail("Conflict must survive a source timeout") }
+        }
+    }
+
+    func testMissingCoverRecordingWithoutAlbumRequiresEvidence() async throws {
+        let recording = try cover(.deezer, title: "Song")
+        for duration: Double? in [200, nil] {
+            let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "",
+                albumArtist: nil, duration: duration) { provider, query in
+                    XCTAssertNotEqual(provider, .archive)
+                    XCTAssertEqual(query.duration, duration)
+                    return provider == .deezer ? [recording] : []
+                }
+            switch (duration, result) {
+            case (.some, .matched), (.none, .ambiguous): break
+            default: XCTFail("Unexpected recording decision")
+            }
+        }
+    }
+
+    func testMissingCoverFailureEmptyAndCancellation() async throws {
+        let broken = try cover(corrupt: true)
+        for mode in 0...3 {
+            do {
+                let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "Record",
+                    albumArtist: nil, duration: nil) { provider, _ in
+                        guard provider == .qq else { return [] }
+                        switch mode {
+                        case 1: return [broken]
+                        case 2: throw URLError(.timedOut)
+                        case 3: throw CancellationError()
+                        default: return []
+                        }
+                    }
+                switch (mode, result) {
+                case (0, .unmatched), (1, .lookupFailed), (2, .lookupFailed): break
+                default: XCTFail("Unexpected outcome for mode \(mode)")
+                }
+            } catch is CancellationError { XCTAssertEqual(mode, 3) }
+        }
+    }
+
+    func testMissingCoverDoesNotStartAfterDeadline() async throws {
+        let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "Record",
+            albumArtist: nil, duration: nil, deadline: .now) { _, _ in
+                XCTFail("Expired lookup issued a request")
+                return []
+            }
+        guard case .lookupFailed = result else { return XCTFail("Budget exhausted") }
+    }
+
+    func testArchiveDifferentCoversForSameReleaseTitleRequireReview() async throws {
+        let a = "11111111-1111-4111-8111-111111111111"
+        let b = "22222222-2222-4222-8222-222222222222"
+        let json = """
+        {"releases":[{"id":"\(a)","title":"Record","artist-credit":[{"name":"Band"}],"score":100},
+                     {"id":"\(b)","title":"Record","artist-credit":[{"name":"Band"}],"score":98}]}
+        """
+        let image = try cover().imageData
+        let other = try XCTUnwrap(NSBitmapImageRep(data: image)?.representation(using: .jpeg, properties: [:]))
+        do {
+            _ = try await CoverArtArchiveService.verifiedCovers(artist: "Band", album: "Record", releaseMBID: nil) { url in
+                if url.host == "musicbrainz.org" { return Data(json.utf8) }
+                return url.path.contains(a) ? image : other
+            }
+            XCTFail("Conflicting editions must not auto-select the top score")
+        } catch CoverArtArchiveService.ArchiveError.ambiguous {}
+        XCTAssertEqual(CoverArtArchiveService.retryDelay("120"), 120)
+    }
 
     // MARK: - Cover Art Archive
+
+    func testTrustedReleaseTakesPriorityOverSameNamedRecord() async throws {
+        let id = UUID().uuidString
+        let image = try cover()
+        let release = CoverCandidate(imageData: image.imageData, source: .coverArtArchive, sourceItemId: id)
+        let outcome = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "Record",
+            albumArtist: nil, duration: 200, releaseMBID: id) { provider, _ in
+                provider == .archive ? [release] : [image]
+            }
+        guard case .matched(let selected) = outcome else { return XCTFail("Expected release") }
+        XCTAssertEqual(selected.sourceItemId, id)
+    }
+
+    func testArchiveRejectsWrongEditionAndUsesTrustedIDWithoutTextSearch() async throws {
+        let id = "11111111-1111-4111-8111-111111111111"
+        let image = try cover().imageData
+        let direct = try await CoverArtArchiveService.verifiedCovers(artist: "", album: "", releaseMBID: id) { url in
+            XCTAssertEqual(url, CoverArtArchiveService.frontCoverURL(releaseMBID: id))
+            return image
+        }
+        XCTAssertEqual(direct.first?.sourceItemId, id)
+        let json = """
+        {"releases":[{"id":"\(id)","title":"Record (Live)","artist-credit":[{"name":"Band"}],"score":100}]}
+        """
+        do {
+            _ = try await CoverArtArchiveService.verifiedCovers(artist: "Band", album: "Record", releaseMBID: nil) { url in
+                XCTAssertEqual(url.host, "musicbrainz.org")
+                return Data(json.utf8)
+            }
+            XCTFail("A conflicting edition needs review")
+        } catch CoverArtArchiveService.ArchiveError.ambiguous {}
+    }
 
     func testCoverArtArchiveFrontURLValidatesUUIDAndFormatsSize() {
         let mbid = "A1B2C3D4-E5F6-4789-ABCD-0123456789AB"

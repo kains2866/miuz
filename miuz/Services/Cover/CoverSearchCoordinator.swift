@@ -119,6 +119,19 @@ final class CoverSearchCoordinator {
                     }
                 }
 
+                if hasValidArtist {
+                    group.addTask {
+                        do {
+                            return try await DeezerCoverService.search(
+                                artist: artist, album: album, title: cleanTitle, duration: duration
+                            )
+                        } catch {
+                            Log.info("[CoverSearch] event=failed provider=Deezer errorType=\(String(describing: type(of: error)))", category: .playback)
+                            return []
+                        }
+                    }
+                }
+
                 if hasValidAlbum {
                     group.addTask {
                         do {

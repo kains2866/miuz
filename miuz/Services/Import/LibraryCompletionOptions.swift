@@ -19,6 +19,27 @@ nonisolated struct LibraryCompletionOptions: Equatable, Sendable {
     }
 }
 
+nonisolated enum EnrichmentFindingReason: Sendable, Equatable, Hashable {
+    case unmatched, ambiguous, lookupFailed, saveFailed, unknown
+}
+
+nonisolated struct EnrichmentReviewRow: Identifiable, Equatable, Sendable {
+    let id: UUID
+    let title: String
+    let artist: String
+    var findings: [ImportEnrichmentPart: EnrichmentFindingReason]
+
+    static func precedes(_ left: Self, _ right: Self) -> Bool {
+        let order = left.title.localizedStandardCompare(right.title)
+        return order == .orderedSame ? left.id.uuidString < right.id.uuidString : order == .orderedAscending
+    }
+}
+
+nonisolated struct EnrichmentTrackName: Equatable, Sendable {
+    let title: String
+    let artist: String
+}
+
 nonisolated struct SelectedTrackCompletionSnapshot: Identifiable, Equatable, Sendable {
     let id: UUID
     let totalCount: Int
@@ -26,10 +47,12 @@ nonisolated struct SelectedTrackCompletionSnapshot: Identifiable, Equatable, Sen
     let isRunning: Bool
     let isCancelled: Bool
     private let findings: [UUID: [ImportEnrichmentPart: SelectedCompletionPartResult]]
+    private let names: [UUID: EnrichmentTrackName]
 
     init(
         id: UUID, totalCount: Int, completedCount: Int = 0, isRunning: Bool = true,
-        isCancelled: Bool = false, findings: [UUID: [ImportEnrichmentPart: SelectedCompletionPartResult]] = [:]
+        isCancelled: Bool = false, findings: [UUID: [ImportEnrichmentPart: SelectedCompletionPartResult]] = [:],
+        names: [UUID: EnrichmentTrackName] = [:]
     ) {
         self.id = id
         self.totalCount = totalCount
@@ -37,11 +60,20 @@ nonisolated struct SelectedTrackCompletionSnapshot: Identifiable, Equatable, Sen
         self.isRunning = isRunning
         self.isCancelled = isCancelled
         self.findings = findings
+        self.names = names
+    }
+
+    var rows: [EnrichmentReviewRow] {
+        findings.compactMap { id, results -> EnrichmentReviewRow? in
+            let unresolved = results.compactMapValues(\.reason)
+            guard !unresolved.isEmpty else { return nil }
+            return EnrichmentReviewRow(id: id, title: names[id]?.title ?? "", artist: names[id]?.artist ?? "", findings: unresolved)
+        }.sorted(by: EnrichmentReviewRow.precedes)
     }
 
     var unmatched: [UUID: Set<ImportEnrichmentPart>] { parts(with: .unmatched) }
     var ambiguous: [UUID: Set<ImportEnrichmentPart>] { parts(with: .ambiguous) }
-    var failed: [UUID: Set<ImportEnrichmentPart>] { parts(with: .failed) }
+    var failed: [UUID: Set<ImportEnrichmentPart>] { parts(with: .failed).merging(parts(with: .saveFailed)) { $0.union($1) } }
     var unresolvedTrackIDs: Set<UUID> { Set(unmatched.keys).union(ambiguous.keys).union(failed.keys) }
 
     private func parts(with result: SelectedCompletionPartResult) -> [UUID: Set<ImportEnrichmentPart>] {
@@ -53,7 +85,17 @@ nonisolated struct SelectedTrackCompletionSnapshot: Identifiable, Equatable, Sen
 }
 
 nonisolated enum SelectedCompletionPartResult: Equatable, Sendable {
-    case completed, skipped, unmatched, ambiguous, failed
+    case completed, skipped, unmatched, ambiguous, failed, saveFailed
+
+    var reason: EnrichmentFindingReason? {
+        switch self {
+        case .completed, .skipped: nil
+        case .unmatched: .unmatched
+        case .ambiguous: .ambiguous
+        case .failed: .lookupFailed
+        case .saveFailed: .saveFailed
+        }
+    }
 }
 
 nonisolated struct SelectedCompletionMatchCandidate {

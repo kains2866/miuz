@@ -52,8 +52,12 @@ nonisolated struct SelectedTrackLookupQuery: Sendable {
     let album: String
     let albumArtist: String
     let duration: Double?
+    let releaseMBID: String?
+    let programArtist: String?
 
     init(track: Track) {
+        releaseMBID = track.musicBrainzReleaseID
+        programArtist = track.audioProgramAlbum?.artist
         title = track.title
         artist = LibraryNormalization.searchSeedArtist(track.artist)
         album = LibraryNormalization.searchSeedAlbum(track.album)
@@ -172,23 +176,17 @@ nonisolated enum SelectedTrackCompletionWorker {
     }
 
     static func fetchCover(_ query: SelectedTrackLookupQuery, qqMusic: QQMusicCoverService) async -> SelectedCompletionLookup {
-        guard !query.album.isEmpty, !query.albumArtist.isEmpty else { return .unresolved(.ambiguous) }
-        do {
-            let candidate = try await withCoverLookupTimeout(CoverLookupConfiguration.importPerTrackTimeout) {
-                try await AutomaticCoverLookup.search(
-                    title: nil, artist: query.albumArtist, album: query.album, duration: nil,
-                    qqMusic: qqMusic, requiresMatchedAlbum: true
-                )
-            }
-            guard let candidate else { return .unresolved(.unmatched) }
-            guard let original = ArtworkDataNormalizer.originalData(from: candidate.imageData) else {
-                return .unresolved(.failed)
-            }
-            return .artwork(original)
-        } catch is CancellationError {
-            return .unresolved(.skipped)
-        } catch {
-            return .unresolved(.failed)
+        let result = await ImportEnrichmentWorker.fetchCover(
+            title: query.programArtist == nil ? query.title : nil, artist: query.programArtist ?? query.artist,
+            album: query.album, duration: query.programArtist == nil ? query.duration : nil,
+            albumArtist: query.programArtist ?? query.albumArtist, releaseMBID: query.releaseMBID, qqMusicCoverService: qqMusic
+        )
+        guard !Task.isCancelled else { return .unresolved(.skipped) }
+        switch result {
+        case .completed(let data): return .artwork(data)
+        case .ambiguous: return .unresolved(.ambiguous)
+        case .noResults: return .unresolved(.unmatched)
+        case .failed: return .unresolved(.failed)
         }
     }
 

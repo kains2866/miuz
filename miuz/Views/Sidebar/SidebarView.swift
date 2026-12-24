@@ -908,7 +908,7 @@ struct SidebarView: View {
                 // Deferred enrichment runs after the import sheet closes, so
                 // this card is the only place its progress appears.
                 Button {
-                    EnrichmentStatusDialogPresenter.present(service: importEnrichmentService)
+                    showEnrichmentDialog()
                 } label: {
                     SidebarTaskProgressView(progress: importEnrichmentSidebarProgress)
                 }
@@ -918,8 +918,15 @@ struct SidebarView: View {
             } else if let summary = importEnrichmentService.completionSummary {
                 SidebarEnrichmentCompletionNotice(
                     summary: summary,
-                    onShowFailures: { showFailedEnrichmentEditor(failedTrackIDs: summary.failedTrackIDs) },
-                    onDismiss: { importEnrichmentService.dismissCompletionSummary() }
+                    onShowFailures: {
+                        guard importEnrichmentService.completionSummary?.id == summary.id else { return }
+                        showEnrichmentDialog()
+                    },
+                    onDismiss: {
+                        guard importEnrichmentService.completionSummary?.id == summary.id else { return }
+                        EnrichmentStatusDialogPresenter.close()
+                        importEnrichmentService.dismissCompletionSummary()
+                    }
                 )
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
@@ -1598,11 +1605,16 @@ struct SidebarView: View {
         )
     }
 
-    private func showFailedEnrichmentEditor(failedTrackIDs: [UUID]) {
-        let failedSet = Set(failedTrackIDs)
-        let tracks = libraryVM.allTracks.filter { failedSet.contains($0.id) }
-        guard !tracks.isEmpty else { return }
-        failedEnrichmentEditRequest = FailedEnrichmentEditRequest(tracks: tracks)
+    private func showEnrichmentDialog() {
+        let binding = appSession.activeLibraryBinding
+        guard binding.activeSession?.importEnrichmentService === importEnrichmentService else { return }
+        let generation = binding.generation
+        EnrichmentStatusDialogPresenter.present(
+            service: importEnrichmentService, libraryGeneration: binding.$generation
+        ) { tracks in
+            guard binding.generation == generation else { return }
+            failedEnrichmentEditRequest = FailedEnrichmentEditRequest(tracks: tracks)
+        }
     }
 
     private func confirmDeletion(_ request: SidebarDeletionRequest) {
@@ -1666,6 +1678,14 @@ private struct SidebarEnrichmentCompletionNotice: View {
             }
 
             if summary.failedCount > 0 {
+                ForEach([ImportEnrichmentPart.cover, .albumArtwork, .motionArtwork], id: \.self) { part in
+                    let count = summary.rows.count { $0.findings[part] != nil }
+                    if count > 0 {
+                        Text(String(localized: "review.part_count", defaultValue: "\(part.reviewLabel) \(count) 首"))
+                            .font(.caption)
+                            .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
+                    }
+                }
                 HStack {
                     Spacer(minLength: 0)
 
