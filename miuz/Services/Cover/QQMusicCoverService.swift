@@ -312,7 +312,7 @@ actor QQMusicCoverService {
                                     title: title,
                                     artist: query.artist,
                                     album: query.album,
-                                    duration: query.duration.map { Int($0.rounded()) },
+                                    duration: query.duration.flatMap { Int(exactly: $0.rounded()) },
                                     limit: query.limit
                                 )
                             }
@@ -602,7 +602,7 @@ actor QQMusicCoverService {
             ExternalPlaybackTextNormalizer.normalizedKey(title),
             ExternalPlaybackTextNormalizer.normalizedKey(artist),
             ExternalPlaybackTextNormalizer.normalizedKey(album),
-            duration.map { String(Int($0.rounded())) } ?? "",
+            duration.flatMap { Int(exactly: $0.rounded()) }.map(String.init) ?? "",
             String(limit),
         ].joined(separator: "|")
         return Self.cacheKey(normalized)
@@ -656,7 +656,7 @@ actor QQMusicCoverService {
             return nil
         }
         let hasAlbum = !query.album.isEmpty
-        guard !hasAlbum || sameIdentity(query.album, candidate.album) else {
+        guard !hasAlbum || CoverEdition.matches(query.album, candidate.album) else {
             rejectReason = "album or edition mismatch"
             return nil
         }
@@ -672,7 +672,7 @@ actor QQMusicCoverService {
             return 1 - helperWeight * (1 - helperConfidence)
 
         case .track:
-            guard sameIdentity(query.title, candidate.title) else {
+            guard CoverEdition.matches(query.title, candidate.title) else {
                 rejectReason = "track title or version mismatch"
                 return nil
             }

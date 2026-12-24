@@ -92,6 +92,61 @@ final class DeezerCoverTests: XCTestCase {
         }
     }
 
+    func testExplicitLanguageInSeparateVersionFieldMustAgree() async throws {
+        let row = #"{"title":"Song","title_version":"(Japanese Version)","artist":{"name":"Stray Kids"},"duration":200,"album":\#(album)}"#
+        let catalog = service(row)
+        for (title, expected) in [("Song (Japanese Ver.)", true), ("Song", false), ("Song (Korean Ver.)", false)] {
+            let matches = try await catalog.lookup(artist: "Stray Kids", album: "", title: title, duration: 200)
+            XCTAssertEqual(!matches.isEmpty, expected, title)
+            if let match = matches.first { XCTAssertEqual(match.matchedTitle, "Song (Japanese Version)") }
+        }
+    }
+
+    func testDeezerLongRetryAfterPreventsMoreRequests() async throws {
+        let response = try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://api.deezer.com")!, statusCode: 429,
+            httpVersion: nil, headerFields: ["Retry-After": "120"]))
+        actor Requests {
+            var count = 0
+            func record() { count += 1 }
+        }
+        let requests = Requests()
+        let catalog = DeezerCoverService { _, _ in
+            await requests.record()
+            try DeezerCoverService.validate(response)
+            return Data()
+        }
+        for album in ["One", "Two"] {
+            do {
+                _ = try await catalog.lookup(artist: "Band", album: album, title: nil, duration: nil)
+                XCTFail("Expected cooldown")
+            } catch DeezerCoverService.Failure.rateLimited {}
+        }
+        let count = await requests.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testDeezerShortQuotaRecoversAndSequentialSongsReuseAlbum() async throws {
+        actor Requests {
+            var count = 0
+            func next() -> Int { count += 1; return count }
+        }
+        let requests = Requests()
+        let row = album
+        let catalog = DeezerCoverService { url, _ in
+            if url.host == "api.deezer.com" {
+                if await requests.next() == 1 { return Data(#"{"error":{"code":4}}"#.utf8) }
+                return Data("{\"data\":[\(row)]}".utf8)
+            }
+            return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        }
+        for title in ["One", "Two"] {
+            let result = try await catalog.lookup(artist: "Stray Kids", album: "NOEASY", title: title, duration: nil)
+            XCTAssertEqual(result.first?.id, "deezer:42")
+        }
+        let count = await requests.count
+        XCTAssertEqual(count, 2)
+    }
+
     func testQuotaEnvelopeStopsSubsequentSearchesAndInvalidSeedsStayOffline() async throws {
         actor Counter {
             var count = 0
@@ -112,7 +167,7 @@ final class DeezerCoverTests: XCTestCase {
             } catch DeezerCoverService.Failure.rateLimited {}
         }
         let count = await counter.count
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count, 2)
     }
 }
 

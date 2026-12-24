@@ -8,6 +8,25 @@
 import Foundation
 import ImageIO
 
+/// Normalize only equivalent edition labels. Never strip language, year or mix.
+nonisolated enum CoverEdition {
+    static func matches(_ left: String?, _ right: String?) -> Bool {
+        func key(_ value: String?) -> String {
+            let folded = (value ?? "").precomposedStringWithCompatibilityMapping.lowercased()
+            var parts = folded.split { !$0.isLetter && !$0.isNumber && !$0.isSymbol }.map(String.init)
+            if parts.isEmpty { return folded.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if parts.count >= 3, parts.last == "ver", ["japanese", "korean", "english", "chinese"].contains(parts[parts.count - 2]) {
+                parts[parts.count - 1] = "version"
+            } else if parts.count >= 3, parts.suffix(2) == ["deluxe", "edition"] {
+                parts.removeLast()
+            }
+            return parts.joined()
+        }
+        let expected = key(left)
+        return !expected.isEmpty && expected == key(right)
+    }
+}
+
 nonisolated enum CoverLookupConfiguration {
     static let netEasePreferredTimeout: TimeInterval = 8
     static let netEaseCandidatesTimeout: TimeInterval = 12

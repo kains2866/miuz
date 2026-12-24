@@ -15,6 +15,55 @@ final class UnifiedEnrichmentPipelineTests: XCTestCase {
             matchedTitle: title, matchedArtist: artist, matchedAlbum: album)
     }
 
+    func testReleaseWithoutArchiveImageFallsBackOnlyWithVerifiedAlbum() async throws {
+        let exact = try cover(.deezer)
+        for album in ["Record", "Record (Deluxe)", ""] {
+            let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: album,
+                albumArtist: nil, duration: 200, releaseMBID: UUID().uuidString) { provider, _ in
+                    provider == .deezer ? [exact] : []
+                }
+            if album == "Record" {
+                guard case .matched(let found) = result else { return XCTFail("Lost exact album after CAA miss") }
+                XCTAssertEqual(found.id, exact.id)
+            } else if case .matched = result { XCTFail("Unverified fallback") }
+        }
+    }
+
+    func testReleaseArchiveFailureDoesNotSilentlySubstituteAnotherEdition() async throws {
+        let other = try cover()
+        let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "Record",
+            albumArtist: nil, duration: 200, releaseMBID: UUID().uuidString) { provider, _ in
+                if provider == .archive { throw URLError(.timedOut) }
+                return [other]
+            }
+        guard case .lookupFailed = result else { return XCTFail("Expected retryable failure") }
+    }
+
+    func testCoverEditionAliasesPreserveLanguageAndDeluxe() async throws {
+        for (expected, actual, allowed) in [("Record (Japanese Ver.)", "Record - Japanese Version", true),
+            ("Record (Korean Ver.)", "Record (Korean Version)", true), ("Record (Deluxe)", "Record Deluxe Edition", true),
+            ("Record (Japanese Ver.)", "Record (Korean Ver.)", false), ("Record", "Record (Deluxe)", false),
+            ("Record (Live)", "Record", false), ("Record 2", "Record 3", false),
+            ("Record+", "Record", false), ("+", "+", true), ("+", "-", false)] {
+            let image = try cover(album: actual)
+            let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: expected,
+                albumArtist: nil, duration: 200) { provider, _ in provider == .qq ? [image] : [] }
+            if case .matched = result { XCTAssertTrue(allowed, actual) } else { XCTAssertFalse(allowed, actual) }
+        }
+    }
+
+    func testConflictingImagesForSameRecordingRequireReview() async throws {
+        let a = try cover(title: "Song")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 48, pixelsHigh: 48,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let b = CoverCandidate(imageData: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+            source: .appleMusic, sourceItemId: "other", matchedTitle: "Song", matchedArtist: "Band", matchedAlbum: "Record")
+        let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "",
+            albumArtist: nil, duration: 200) { provider, _ in provider == .qq ? [a] : provider == .appleWeb ? [b] : [] }
+        guard case .ambiguous = result else { return XCTFail("Conflicting images were silently accepted") }
+    }
+
     func testMissingCoverStopsAfterTrustedSmallCover() async throws {
         let image = try cover()
         let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Band", album: "Record",
