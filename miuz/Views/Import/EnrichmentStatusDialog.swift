@@ -8,31 +8,47 @@
 //
 
 import AppKit
+import Combine
 import PopupKit
 import SwiftUI
 
 @MainActor
 final class EnrichmentStatusDialogPresenter: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
+    private var libraryReleaseObservation: AnyCancellable?
+    private weak var service: ImportEnrichmentService?
 
     private static var activePresenter: EnrichmentStatusDialogPresenter?
 
-    static func present(service: ImportEnrichmentService) {
-        if let activePresenter, let panel = activePresenter.panel {
+    @discardableResult
+    static func present(
+        service: ImportEnrichmentService, libraryGeneration: Published<UInt64>.Publisher,
+        onEdit: @escaping ([Track]) -> Void
+    ) -> NSPanel {
+        if let activePresenter, activePresenter.service === service, let panel = activePresenter.panel {
             panel.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            return
+            return panel
         }
 
+        close()
         let presenter = EnrichmentStatusDialogPresenter()
+        presenter.service = service
         Self.activePresenter = presenter
 
         let windowSize = NSSize(width: 560, height: 520)
         let (panel, surface) = AppDialogTokens.makePanel(title: "资料补全", contentSize: windowSize)
         panel.delegate = presenter
         presenter.panel = panel
+        presenter.libraryReleaseObservation = AppPopupWindowChrome.closeSettingsOnLibraryRelease(
+            panel, generation: libraryGeneration
+        )
 
-        let rootView = EnrichmentStatusDialogView(service: service) { [weak presenter] in
+        let rootView = EnrichmentStatusDialogView(service: service, onEdit: { [weak presenter] tracks in
+            guard let panel = presenter?.panel else { return }
+            panel.close()
+            onEdit(tracks)
+        }) { [weak presenter] in
             presenter?.panel?.close()
         }
         .environmentObject(ThemeStore.shared)
@@ -44,6 +60,7 @@ final class EnrichmentStatusDialogPresenter: NSObject, NSWindowDelegate {
         surface.addSubview(hostingView)
 
         AppDialogTokens.presentWithMotion(panel)
+        return panel
     }
 
     static func close() {
@@ -51,14 +68,18 @@ final class EnrichmentStatusDialogPresenter: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        libraryReleaseObservation = nil
+        panel?.delegate = nil
+        panel?.contentView = nil
         panel = nil
-        Self.activePresenter = nil
+        if Self.activePresenter === self { Self.activePresenter = nil }
     }
 }
 
 struct EnrichmentStatusDialogView: View {
     let rendersSurface = false
     let service: ImportEnrichmentService
+    var onEdit: ([Track]) -> Void = { _ in }
     let onClose: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
@@ -66,6 +87,20 @@ struct EnrichmentStatusDialogView: View {
     private var progress: ImportEnrichmentProgressSnapshot { service.progress }
 
     var body: some View {
+        Group {
+            if let summary = service.completionSummary {
+                EnrichmentReviewDialog(service: service, reportID: summary.id, onEdit: onEdit, onClose: onClose)
+                    .id(summary.id)
+            } else {
+                progressDialog
+            }
+        }
+        .onChange(of: service.completionSummary?.id) { _, id in
+            if id == nil, !service.hasOutstandingWork { onClose() }
+        }
+    }
+
+    private var progressDialog: some View {
         SettingsTaskDialog(
             title: "正在补全歌曲信息",
             subtitle: progressSubtitle,

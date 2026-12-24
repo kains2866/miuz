@@ -10,6 +10,7 @@ struct BatchTrackCompletionFlow: View {
     @State private var options = LibraryCompletionOptions(fillMotionArtwork: false)
     @State private var eligibleTrackCount: Int?
     @State private var operationID: UUID?
+    @State private var reportID: UUID?
     @State private var manualTracks: [Track]?
     @State private var reviewTrackIDs: Set<UUID>?
     @State private var startFailed = false
@@ -25,6 +26,12 @@ struct BatchTrackCompletionFlow: View {
         Group {
             if let manualTracks {
                 BatchTrackEditSheet(tracks: manualTracks, onRequestClose: onRequestClose)
+            } else if let reportID {
+                EnrichmentReviewDialog(
+                    service: enrichment, reportID: reportID, onEdit: { manualTracks = $0 }, onClose: onRequestClose
+                )
+                .frame(maxWidth: 720, maxHeight: 680)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 completionView
             }
@@ -143,9 +150,10 @@ struct BatchTrackCompletionFlow: View {
             }
         } else {
             SettingsTaskDialogButton("完成", kind: .secondary, action: onRequestClose)
-            if !progress.unresolvedTrackIDs.isEmpty {
+            if !progress.rows.isEmpty {
                 SettingsTaskDialogButton("复核剩余歌曲", kind: .primary, disabled: reviewTrackIDs != nil) {
-                    reviewTrackIDs = progress.unresolvedTrackIDs
+                    guard enrichment.selectedCompletion?.id == progress.id else { return }
+                    reportID = progress.id
                 }
             }
         }
