@@ -1,4 +1,12 @@
 import Foundation
+import ImageIO
+
+nonisolated enum MissingCoverLookupOutcome: Sendable {
+    case matched(CoverCandidate)
+    case unmatched
+    case ambiguous
+    case lookupFailed
+}
 
 /// Shared by import, missing-cover completion and the one-time renovation.
 /// Provider operations remain cancellable so an early result actually ends
@@ -101,6 +109,10 @@ nonisolated enum AutomaticCoverLookup {
     }
 
     static func appleCandidates(provider: String, title: String?, artist: String, album: String, duration: Double?) async throws -> [CoverCandidate] {
+        try await appleCandidates(provider: provider, title: title, artist: artist, album: album, duration: duration, verifyRecording: false)
+    }
+
+    private static func appleCandidates(provider: String, title: String?, artist: String, album: String, duration: Double?, verifyRecording: Bool) async throws -> [CoverCandidate] {
         let client = MusicEnrichmentHelperClient()
         let query = MusicEnrichmentQuery(key: "coverSearch", title: title ?? "", artist: artist, album: album, duration: duration ?? 0)
         guard let result = try await client.fetch(provider: provider == "appleWeb" ? "appleArtwork" : provider, query: query),
@@ -113,9 +125,215 @@ nonisolated enum AutomaticCoverLookup {
             .replacingOccurrences(of: "{c}", with: "bb")) else { return [] }
         let data = try await client.artworkData(from: url)
         try Task.checkCancellation()
+        var confidence = result.confidence
+        if verifyRecording, let duration {
+            let seconds = (Double(result.attributes?["durationInMillis"]?.text ?? "") ?? 0) / 1000
+            if seconds <= 0 || abs(seconds - duration) > 5 { confidence = 0 }
+        }
         return [CoverCandidate(imageData: data, source: .appleMusic, sourceItemId: result.songID ?? result.albumID,
-            confidence: result.confidence, matchedTitle: result.attributes?["name"]?.text,
+            confidence: confidence, matchedTitle: result.attributes?["name"]?.text,
             matchedArtist: result.attributes?["artistName"]?.text, matchedAlbum: result.attributes?["albumName"]?.text,
             imageURL: url.absoluteString)]
+    }
+}
+
+nonisolated extension AutomaticCoverLookup {
+    enum Endpoint: Sendable {
+        case appleCache, appleWeb, qq, netEase, deezer, archive
+
+        var timeout: TimeInterval {
+            switch self {
+            case .appleCache, .appleWeb: CoverLookupConfiguration.appleMusicTimeout
+            case .qq: CoverLookupConfiguration.qqMusicCandidatesTimeout
+            case .netEase, .deezer, .archive: CoverLookupConfiguration.netEaseCandidatesTimeout
+            }
+        }
+    }
+
+    struct MissingQuery: Sendable, Equatable {
+        let title: String?
+        let artist: String
+        let album: String
+        let duration: Double?
+    }
+
+    typealias Lookup = @Sendable (Endpoint, MissingQuery) async throws -> [CoverCandidate]
+    // Scoped to the calling import and its child tasks. Tests can exercise the
+    // actual workers and persistence without changing process-wide networking.
+    @TaskLocal static var providerOverride: Lookup?
+
+    static func missing(title: String?, artist: String, album: String, albumArtist: String?, duration: Double?,
+                        qqMusic: QQMusicCoverService) async throws -> MissingCoverLookupOutcome {
+        try await missing(title: title, artist: artist, album: album, albumArtist: albumArtist, duration: duration,
+                          releaseMBID: nil, qqMusic: qqMusic)
+    }
+
+    static func missing(title: String?, artist: String, album: String, albumArtist: String?, duration: Double?,
+                        releaseMBID: String?, qqMusic: QQMusicCoverService) async throws -> MissingCoverLookupOutcome {
+        try await resolveMissing(title: title, artist: artist, album: album, albumArtist: albumArtist, duration: duration,
+                                 releaseMBID: releaseMBID) { endpoint, query in
+            if let providerOverride { return try await providerOverride(endpoint, query) }
+            switch endpoint {
+            case .appleCache, .appleWeb:
+                return try await appleCandidates(provider: endpoint == .appleCache ? "appleCache" : "appleWeb",
+                    title: query.title, artist: query.artist, album: query.album, duration: query.duration, verifyRecording: true)
+            case .qq:
+                do {
+                    return try await qqMusic.searchCoverCandidates(title: query.title, artist: query.artist,
+                        album: query.album, duration: query.duration, cancelsWithCaller: true)
+                } catch QQMusicCoverError.noResults { return [] }
+            case .netEase:
+                do {
+                    return try await NetEaseCoverService().searchCoverCandidates(artist: query.artist, album: query.album)
+                } catch NetEaseCoverError.noResults { return [] }
+            case .deezer:
+                return try await DeezerCoverService.search(artist: query.artist, album: query.album, title: query.title, duration: query.duration)
+            case .archive:
+                return try await CoverArtArchiveService.verifiedCovers(artist: query.artist, album: query.album,
+                    releaseMBID: releaseMBID, scope: ObjectIdentifier(qqMusic))
+            }
+        }
+    }
+
+    static func resolveMissing(title: String?, artist: String, album: String, albumArtist: String?, duration: Double?,
+                               releaseMBID: String? = nil,
+                               deadline: ContinuousClock.Instant = .now + .seconds(CoverLookupConfiguration.importPerTrackTimeout),
+                               lookup: @escaping Lookup) async throws -> MissingCoverLookupOutcome {
+        try Task.checkCancellation()
+        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = trimmed == LibraryNormalization.unknownTitle ? "" : trimmed
+        let trackArtist = LibraryNormalization.searchSeedArtist(artist)
+        let credit = LibraryNormalization.searchSeedArtist(albumArtist)
+        let record = LibraryNormalization.searchSeedAlbum(album)
+        let release = releaseMBID.flatMap(UUID.init(uuidString:))
+        let original = MissingQuery(title: name.isEmpty ? nil : name, artist: trackArtist, album: record,
+                                    duration: duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
+        let albumQuery = MissingQuery(title: nil, artist: credit.isEmpty ? trackArtist : credit, album: record, duration: nil)
+        let hasAlbum = !record.isEmpty && !albumQuery.artist.isEmpty
+        let hasTrack = !name.isEmpty && !trackArtist.isEmpty
+        guard hasAlbum || hasTrack || release != nil else { return .unmatched }
+
+        var primary: [(Endpoint, MissingQuery)] = []
+        if hasTrack || hasAlbum {
+            primary = [(.appleCache, original), (.appleWeb, original), (.qq, original)]
+            // SACAD only echoes query fields, so it cannot establish release identity here.
+            if hasAlbum && !trackArtist.isEmpty { primary.append((.netEase, original)) }
+        }
+        var fallback: [(Endpoint, MissingQuery)] = []
+        if hasAlbum && (original.title != nil || trackArtist != albumQuery.artist) {
+            fallback.append((.qq, albumQuery))
+            if albumQuery.artist != trackArtist { fallback.append((.netEase, albumQuery)) }
+        }
+        if hasTrack && !record.isEmpty {
+            let recording = MissingQuery(title: name, artist: trackArtist, album: "", duration: original.duration)
+            fallback += [(.qq, recording), (.appleWeb, recording)]
+        }
+        if hasAlbum || hasTrack { fallback.append((.deezer, hasAlbum ? albumQuery : original)) }
+        if release != nil {
+            // A known release is more specific than any text-only result.
+            primary = [(.archive, albumQuery)]
+            fallback = []
+        } else if hasAlbum { fallback.append((.archive, albumQuery)) }
+
+        var failed = false, ambiguous = false
+        for (index, round) in [primary, fallback].enumerated() {
+            try Task.checkCancellation()
+            let candidates = try await withThrowingTaskGroup(of: MissingCoverLookupOutcome.self) { group in
+                // One task per endpoint keeps QQ variants serial even when other sources race.
+                for (endpoint, requests) in Dictionary(grouping: round, by: { $0.0 }) {
+                    group.addTask {
+                        var outcome = MissingCoverLookupOutcome.unmatched
+                        for (_, query) in requests {
+                            try Task.checkCancellation()
+                            let remaining = ContinuousClock.now.duration(to: deadline).components
+                            let seconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
+                            guard seconds > 0 else {
+                                if case .ambiguous = outcome { return outcome }
+                                return .lookupFailed
+                            }
+                            do {
+                                let images = try await withCoverLookupTimeout(min(seconds, endpoint.timeout)) { try await lookup(endpoint, query) }
+                                try Task.checkCancellation()
+                                let decision = qualify(images, original: original, album: albumQuery, release: release)
+                                switch decision {
+                                case .matched: return decision
+                                case .ambiguous: outcome = decision
+                                case .lookupFailed: if case .unmatched = outcome { outcome = decision }
+                                case .unmatched: break
+                                }
+                            } catch is CancellationError { throw CancellationError() }
+                            catch URLError.cancelled { throw CancellationError() }
+                            catch CoverDownloadError.cancelled { throw CancellationError() }
+                            catch DeezerCoverService.Failure.ambiguous { outcome = .ambiguous }
+                            catch CoverArtArchiveService.ArchiveError.ambiguous { outcome = .ambiguous }
+                            catch {
+                                try Task.checkCancellation()
+                                if case .unmatched = outcome { outcome = .lookupFailed }
+                            }
+                        }
+                        return outcome
+                    }
+                }
+                var matches = [CoverCandidate]()
+                for try await outcome in group {
+                    try Task.checkCancellation()
+                    switch outcome {
+                    case .matched(let candidate):
+                        matches.append(candidate)
+                        if candidate.source == .coverArtArchive && release != nil {
+                            group.cancelAll()
+                            return [candidate]
+                        }
+                        if (candidate.meetsAutomaticTarget || index == 1) && !record.isEmpty && release == nil {
+                            group.cancelAll()
+                            return matches
+                        }
+                    case .ambiguous: ambiguous = true
+                    case .lookupFailed: failed = true
+                    case .unmatched: break
+                    }
+                }
+                return matches
+            }
+            try Task.checkCancellation()
+            if let best = CoverCandidateSorter.bestAutomaticCandidate(from: candidates) {
+                if record.isEmpty && candidates.contains(where: { $0.id != best.id && !ManualMusicSearch.exact(best.matchedAlbum, $0.matchedAlbum) }) {
+                    return .ambiguous
+                }
+                return .matched(best)
+            }
+        }
+        return ambiguous ? .ambiguous : failed ? .lookupFailed : .unmatched
+    }
+
+    private static func qualify(_ images: [CoverCandidate], original: MissingQuery, album: MissingQuery,
+                                release: UUID?) -> MissingCoverLookupOutcome {
+        let usable = images.filter { image in
+            guard ArtworkDataNormalizer.originalData(from: image.imageData) != nil,
+                  !QQMusicCoverService.isPlaceholderArtistArtwork(image.imageData),
+                  let source = CGImageSourceCreateWithData(image.imageData as CFData, nil),
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return false }
+            return CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
+        }
+        guard !usable.isEmpty else { return images.isEmpty ? .unmatched : .lookupFailed }
+        let qualified = usable.filter { image in
+            guard image.source != .sacad, image.confidence >= CoverLookupConfiguration.automaticCoverConfidenceThreshold else { return false }
+            if image.source == .coverArtArchive, let release { return image.sourceItemId.flatMap(UUID.init(uuidString:)) == release }
+            let recording = image.matchedTitle?.isEmpty == false
+            if recording {
+                guard ManualMusicSearch.exact(original.title, image.matchedTitle),
+                      ManualMusicSearch.exact(original.artist, image.matchedArtist) else { return false }
+            }
+            if original.album.isEmpty {
+                // Recording adapters check provider duration before assigning an acceptable score.
+                return recording && original.duration != nil && image.sourceItemId?.isEmpty == false
+                    && !LibraryNormalization.searchSeedAlbum(image.matchedAlbum ?? "").isEmpty
+            }
+            return ManualMusicSearch.exact(album.album, image.matchedAlbum)
+                && ManualMusicSearch.exact(album.artist, image.matchedArtist)
+        }
+        guard let best = CoverCandidateSorter.bestAutomaticCandidate(from: qualified) else { return .ambiguous }
+        if original.album.isEmpty && qualified.contains(where: { $0.id != best.id && $0.imageData != best.imageData }) { return .ambiguous }
+        return .matched(best)
     }
 }

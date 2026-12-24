@@ -2,6 +2,120 @@ import Foundation
 @testable import miuz
 import XCTest
 
+@MainActor
+final class DeezerCoverTests: XCTestCase {
+    private let album = #"{"id":42,"title":"NOEASY","artist":{"name":"Stray Kids"},"cover_xl":"https://cdn-images.dzcdn.net/images/cover/abc/1000.jpg"}"#
+
+    private func service(_ rows: String) -> DeezerCoverService {
+        DeezerCoverService { url, _ in
+            if url.host == "api.deezer.com" { return Data("{\"data\":[\(rows)]}".utf8) }
+            XCTAssertEqual(url.absoluteString, "https://cdn-images.dzcdn.net/images/cover/abc/1000.jpg")
+            return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        }
+    }
+
+    func testExactAlbumPreservesEditionAndRejectsAmbiguousIDs() async throws {
+        let found = try await service(album).lookup(artist: "stray kids", album: " NOEASY ", title: nil, duration: nil)
+        XCTAssertEqual(found.map(\.id), ["deezer:42"])
+        XCTAssertEqual(found.first?.matchedAlbum, "NOEASY")
+        for rows in [album.replacingOccurrences(of: "NOEASY", with: "NOEASY (Deluxe)"),
+                     album.replacingOccurrences(of: "Stray Kids", with: "Stray Kids Tribute")] {
+            let results = try await service(rows).lookup(artist: "Stray Kids", album: "NOEASY", title: "Song", duration: 200)
+            XCTAssertTrue(results.isEmpty)
+        }
+    }
+
+    func testUnknownAlbumRequiresOriginalTrackArtistAndDuration() async throws {
+        let track = #"{"title":"Song","artist":{"name":"Stray Kids"},"duration":200,"album":\#(album)}"#
+        let found = try await service(track).lookup(artist: "Stray Kids", album: "未知专辑", title: "Song", duration: 201)
+        XCTAssertEqual(found.first?.matchedTitle, "Song")
+        for rows in [track.replacingOccurrences(of: "Song", with: "Song (Live)"),
+                     track.replacingOccurrences(of: "\"duration\"", with: "\"title_version\":\"(Live)\",\"duration\""),
+                     track.replacingOccurrences(of: "Stray Kids", with: "Tribute"),
+                     track.replacingOccurrences(of: "200", with: "230")] {
+            let results = try await service(rows).lookup(artist: "Stray Kids", album: "", title: "Song", duration: 200)
+            XCTAssertTrue(results.isEmpty)
+        }
+    }
+
+    func testConflictingDeezerReleasesRequireReview() async throws {
+        let catalog = service(album + "," + album.replacingOccurrences(of: "42", with: "43"))
+        let result = try await AutomaticCoverLookup.resolveMissing(title: "Song", artist: "Stray Kids", album: "NOEASY",
+            albumArtist: nil, duration: 200) { provider, query in
+                guard provider == .deezer else { return [] }
+                return try await catalog.lookup(artist: query.artist, album: query.album, title: query.title, duration: query.duration)
+            }
+        guard case .ambiguous = result else { return XCTFail("Multiple editions need review") }
+    }
+
+    func testConcurrentTracksShareOneAlbumRequest() async throws {
+        actor Counter {
+            var count = 0
+            func increment() { count += 1 }
+        }
+        let counter = Counter()
+        let catalog = DeezerCoverService { _, _ in
+            await counter.increment()
+            try await Task.sleep(for: .milliseconds(100))
+            return Data(#"{"data":[]}"#.utf8)
+        }
+        async let first = catalog.lookup(artist: "Stray Kids", album: "NOEASY", title: "A", duration: 200)
+        async let second = catalog.lookup(artist: "stray kids", album: "noeasy", title: "B", duration: 180)
+        _ = try await (first, second)
+        let count = await counter.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testCancellingLastDeezerSubscriberStopsDownload() async throws {
+        let (events, signal) = AsyncStream<String>.makeStream()
+        let catalog = DeezerCoverService { _, _ in
+            signal.yield("started")
+            defer { signal.yield(Task.isCancelled ? "cancelled" : "finished") }
+            try await Task.sleep(for: .seconds(2))
+            return Data(#"{"data":[]}"#.utf8)
+        }
+        let lookup = Task { try await catalog.lookup(artist: "Band", album: "Album", title: nil, duration: nil) }
+        var iterator = events.makeAsyncIterator()
+        let start = await iterator.next()
+        XCTAssertEqual(start, "started")
+        lookup.cancel()
+        do { _ = try await lookup.value; XCTFail("Expected cancellation") } catch is CancellationError {}
+        let end = await iterator.next()
+        XCTAssertEqual(end, "cancelled")
+    }
+
+    func testRejectsUnsafeArtworkBeforeDownloading() async throws {
+        for origin in ["http://cdn-images.dzcdn.net", "https://cdn-images.dzcdn.net.example.org", "https://api.deezer.com"] {
+            let rows = album.replacingOccurrences(of: "https://cdn-images.dzcdn.net", with: origin)
+            let results = try await service(rows).lookup(artist: "Stray Kids", album: "NOEASY", title: nil, duration: nil)
+            XCTAssertTrue(results.isEmpty)
+        }
+    }
+
+    func testQuotaEnvelopeStopsSubsequentSearchesAndInvalidSeedsStayOffline() async throws {
+        actor Counter {
+            var count = 0
+            func increment() { count += 1 }
+        }
+        let counter = Counter()
+        let service = DeezerCoverService { url, _ in
+            XCTAssertEqual(url.path, "/search/album")
+            await counter.increment()
+            return Data(#"{"error":{"code":4,"message":"Quota limit exceeded"}}"#.utf8)
+        }
+        _ = try await service.lookup(artist: "Unknown Artist", album: "Album", title: nil, duration: nil)
+        _ = try await service.lookup(artist: "Stray Kids", album: "", title: "Song", duration: nil)
+        for name in ["NOEASY", "Other"] {
+            do {
+                _ = try await service.lookup(artist: "Stray Kids", album: name, title: nil, duration: nil)
+                XCTFail("Expected quota error")
+            } catch DeezerCoverService.Failure.rateLimited {}
+        }
+        let count = await counter.count
+        XCTAssertEqual(count, 1)
+    }
+}
+
 final class MetadataMatchScorerTests: XCTestCase {
     private func titleAccepted(_ query: String, _ candidate: String) -> Bool {
         ExternalPlaybackTextNormalizer.titleAccepted(query: query, candidate: candidate)
