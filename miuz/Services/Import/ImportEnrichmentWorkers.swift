@@ -151,6 +151,7 @@ nonisolated enum ImportEnrichmentWorker {
 
 nonisolated enum ImportTrackMetadataOutcome: Sendable {
     case completed(TrackMetadataDetail)
+    case ambiguous
     case noResults
     case failed(String)
 }
@@ -192,6 +193,8 @@ typealias ImportAlbumArtworkOutcome = ImportCoverLookupOutcome
 // MARK: - Metadata Enrichment Worker
 
 nonisolated enum MetadataEnrichmentWorker {
+    @TaskLocal static var coordinatorOverride: MetadataDetailCoordinator?
+
     static let metadataTimeout: TimeInterval = 15
 
     // MARK: Track Metadata
@@ -203,7 +206,7 @@ nonisolated enum MetadataEnrichmentWorker {
         duration: Double?
     ) async -> ImportTrackMetadataOutcome {
         guard !Task.isCancelled else { return .failed("已取消") }
-        let coordinator = await MetadataDetailCoordinator.shared
+        let coordinator = await MainActor.run { coordinatorOverride ?? MetadataDetailCoordinator.shared }
         do {
             let detail = try await withCoverLookupTimeout(metadataTimeout) {
                 try Task.checkCancellation()
@@ -211,11 +214,31 @@ nonisolated enum MetadataEnrichmentWorker {
                     title: title,
                     artist: artist,
                     album: album,
-                    duration: duration.map { Int($0.rounded()) }
+                    duration: duration.flatMap { $0 > 0 ? Int(exactly: $0.rounded()) : nil }
                 )
             }
             try Task.checkCancellation()
+            // The provider ranks approximate matches. Check the returned detail
+            // independently before it can supply an album for a cover search.
+            guard detail.confidence >= 0.70, CoverEdition.matches(title, detail.title) else { return .ambiguous }
+            let expectedArtist = LibraryNormalization.searchSeedArtist(artist)
+            let expectedAlbum = LibraryNormalization.searchSeedAlbum(album)
+            let actualAlbum = LibraryNormalization.searchSeedAlbum(detail.album)
+            if !expectedAlbum.isEmpty, !actualAlbum.isEmpty, !CoverEdition.matches(expectedAlbum, actualAlbum) {
+                return .ambiguous
+            }
+            if expectedArtist.isEmpty {
+                guard ExternalPlaybackTextNormalizer.durationSupportsArtistlessMatch(
+                    source: duration ?? 0, candidate: Double(detail.duration ?? 0)
+                ) else { return .ambiguous }
+            } else {
+                guard ManualMusicSearch.exact(expectedArtist, detail.artist) else { return .ambiguous }
+                if let duration, duration > 0, let actual = detail.duration, actual > 0,
+                   abs(duration - Double(actual)) > 5 { return .ambiguous }
+            }
             return .completed(detail)
+        } catch MetadataDetailError.noResults {
+            return .noResults
         } catch let error as CoverLookupTimeoutError {
             Log.warning(
                 "Import track metadata timed out for \(artist) - \(title): \(error)",
@@ -242,7 +265,7 @@ nonisolated enum MetadataEnrichmentWorker {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .noResults
         }
-        let coordinator = await MetadataDetailCoordinator.shared
+        let coordinator = await MainActor.run { coordinatorOverride ?? MetadataDetailCoordinator.shared }
         do {
             let detail = try await withCoverLookupTimeout(metadataTimeout) {
                 try Task.checkCancellation()
@@ -250,6 +273,8 @@ nonisolated enum MetadataEnrichmentWorker {
             }
             try Task.checkCancellation()
             return .completed(detail)
+        } catch MetadataDetailError.noResults {
+            return .noResults
         } catch let error as CoverLookupTimeoutError {
             Log.warning(
                 "Import artist metadata timed out for \(name): \(error)",
@@ -285,7 +310,7 @@ nonisolated enum MetadataEnrichmentWorker {
         guard !album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .noResults
         }
-        let coordinator = await MetadataDetailCoordinator.shared
+        let coordinator = await MainActor.run { coordinatorOverride ?? MetadataDetailCoordinator.shared }
         do {
             let detail = try await withCoverLookupTimeout(metadataTimeout) {
                 try Task.checkCancellation()
@@ -293,6 +318,8 @@ nonisolated enum MetadataEnrichmentWorker {
             }
             try Task.checkCancellation()
             return .completed(detail)
+        } catch MetadataDetailError.noResults {
+            return .noResults
         } catch let error as CoverLookupTimeoutError {
             Log.warning(
                 "Import album metadata timed out for \(artist) - \(album): \(error)",

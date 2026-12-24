@@ -762,7 +762,7 @@ final class ImportImmediateEnrichmentEngine {
                     stats.trackMetadataSuccess += 1
                     detailParts.append("歌曲信息已补全")
                 }
-            case .noResults:
+            case .noResults, .ambiguous:
                 stats.noResults += 1
                 detailParts.append("未找到歌曲信息")
             case .failed:

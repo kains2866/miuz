@@ -67,9 +67,9 @@ nonisolated struct SelectedTrackLookupQuery: Sendable {
     }
 
     func confirmsRecording(title: String?, artist: String?, album: String?, duration: Double?) -> Bool {
-        guard Self.sameIdentity(self.title, title), Self.sameIdentity(self.artist, artist) else { return false }
+        guard CoverEdition.matches(self.title, title), Self.sameIdentity(self.artist, artist) else { return false }
         let hasAlbum = !LibraryNormalization.searchSeedAlbum(album).isEmpty
-        let confirmsAlbum = Self.sameIdentity(self.album, album)
+        let confirmsAlbum = CoverEdition.matches(self.album, album)
         if !self.album.isEmpty && hasAlbum && !confirmsAlbum { return false }
         if let expected = self.duration, let duration, duration > 0 {
             return abs(expected - duration) <= 5

@@ -17,6 +17,76 @@ import XCTest
 
 @MainActor
 final class ImportPlannerCommitterTests: XCTestCase {
+    @MainActor private final class RetryPhase {
+        var active = false
+    }
+
+    func testExplicitCatalogMissIsNotARetryableFailure() async {
+        await MetadataEnrichmentWorker.$coordinatorOverride.withValue(MetadataDetailCoordinator(providers: [])) {
+            guard case .noResults = await MetadataEnrichmentWorker.fetchTrackMetadata(title: "Song", artist: "Band", album: "Record", duration: nil) else { return XCTFail("Track miss") }
+            guard case .noResults = await MetadataEnrichmentWorker.fetchArtistMetadata(name: "Band") else { return XCTFail("Artist miss") }
+            guard case .noResults = await MetadataEnrichmentWorker.fetchAlbumMetadata(album: "Record", artist: "Band") else { return XCTFail("Album miss") }
+        }
+    }
+
+    func testDeferredDiscoveryRetriesMissingCoverWithoutRepeatingMetadata() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let track = Track(title: "Song", artist: "", album: "", albumArtist: "Band", duration: 200,
+            mediaLocator: .managed(libraryRelativePath: "Tracks/discovery/audio.wav"), lyricsText: "existing",
+            libraryRootSnapshot: fixture.paths.rootURL.path)
+        _ = await fixture.repository.commitImportedTracks([track])
+        let service = fixture.enrichment
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let image = CoverCandidate(imageData: bytes, source: .deezer, sourceItemId: "123",
+            matchedArtist: "Band", matchedAlbum: "Album")
+        let detail = TrackMetadataDetail(source: .qqmusic, title: "Song", artist: "Band", album: "Album",
+            description: nil, genreTags: [], language: nil, labelOrCompany: nil, releaseDate: nil,
+            qqMusicSongMid: nil, qqMusicAlbumMid: nil, imageURL: nil, duration: 200, fetchedAt: nil, confidence: 1)
+        let lookup: AutomaticCoverLookup.Lookup = { endpoint, query in
+            endpoint == .deezer && query.album == "Album" ? [image] : []
+        }
+        struct Provider: MetadataDetailProvider {
+            let detail: TrackMetadataDetail
+            var discovery = false
+            func fetchArtistDetail(name: String, singerMid: String?) async throws -> ArtistMetadataDetail? { nil }
+            func fetchAlbumDetail(album: String, artist: String, albumMid: String?) async throws -> AlbumMetadataDetail? { nil }
+            func fetchTrackDetail(title: String, artist: String, album: String, songMid: String?, duration: Int?) async throws -> TrackMetadataDetail? {
+                if discovery {
+                    XCTAssertTrue(album.isEmpty, "The worker invalidated its own update")
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                return detail
+            }
+        }
+        for (title, artist, album, duration) in [("Song (Live)", "Band", "Album", 200.0),
+            ("Song", "Band", "Album (Deluxe)", 200.0), ("Song", "", "Album", 0.0),
+            ("Song", "Other", "Album", 200.0), ("Song", "Band", "Album", 600.0)] {
+            await MetadataEnrichmentWorker.$coordinatorOverride.withValue(MetadataDetailCoordinator(providers: [Provider(detail: detail)])) {
+                let result = await MetadataEnrichmentWorker.fetchTrackMetadata(title: title, artist: artist, album: album, duration: duration)
+                guard case .ambiguous = result else { return XCTFail("Wrong recording accepted: \(title), \(artist), \(album), \(duration)") }
+            }
+        }
+        let coordinator = MetadataDetailCoordinator(providers: [Provider(detail: detail, discovery: true)])
+        await MetadataEnrichmentWorker.$coordinatorOverride.withValue(coordinator) {
+            await AutomaticCoverLookup.$providerOverride.withValue(lookup) {
+                await service.enqueueTracks([track])
+                let deadline = ContinuousClock.now + .seconds(5)
+                while service.hasOutstandingWork && ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+            }
+        }
+        XCTAssertFalse(service.hasOutstandingWork)
+        XCTAssertEqual(track.album, "Album")
+        await service.quiesce()
+        let url = try XCTUnwrap(track.existingArtworkURL())
+        XCTAssertEqual(try Data(contentsOf: url), bytes)
+    }
+
     func testAllMissingCoverEntrypointsUseReleaseAndPersistToLibrary() async throws {
         let fixture = try makeFixture()
         defer { fixture.cleanup() }
@@ -83,19 +153,19 @@ final class ImportPlannerCommitterTests: XCTestCase {
             bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB,
             bytesPerRow: 0, bitsPerPixel: 0))
         let bytes = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        var retry = false
+        let retry = RetryPhase()
         let service = ImportEnrichmentService(
             repository: fixture.repository, qqMusicCoverService: fixture.cache.qqMusicCoverService,
             artistArtworkProviderCoordinator: fixture.cache.artistArtworkProviderCoordinator,
             lyricsSearchCoordinator: fixture.cache.lyricsSearchCoordinator, amllDBService: fixture.cache.amllDBService,
             selectedLookup: { part, _ in
-                if !retry { return .unresolved(.unmatched) }
+                if !retry.active { return .unresolved(.unmatched) }
                 XCTAssertEqual(part, .cover)
                 return .artwork(bytes)
             })
         let id = try XCTUnwrap(service.startSelectedCompletion(trackIDs: [track.id], options: .init()))
         _ = try await waitForSelectedCompletion(service, id: id)
-        retry = true
+        retry.active = true
         let operation = try XCTUnwrap(service.retryMissingCovers(reportID: id, trackIDs: [track.id]))
         XCTAssertNil(service.retryMissingCovers(reportID: id, trackIDs: [track.id]))
         let report = try await waitForSelectedCompletion(service, id: operation)
@@ -119,22 +189,42 @@ final class ImportPlannerCommitterTests: XCTestCase {
         let repository = StubLibraryRepository()
         let track = Track(title: "Song", artist: "Band", album: "Record")
         await repository.addTrack(track)
-        var retry = false
+        let retry = RetryPhase()
         let service = ImportEnrichmentService(
             repository: repository, mutationCoordinator: mutations, qqMusicCoverService: fixture.cache.qqMusicCoverService,
             artistArtworkProviderCoordinator: fixture.cache.artistArtworkProviderCoordinator,
             lyricsSearchCoordinator: fixture.cache.lyricsSearchCoordinator, amllDBService: fixture.cache.amllDBService,
-            selectedLookup: { _, _ in retry ? .artwork(Data([1])) : .unresolved(.unmatched) })
+            selectedLookup: { _, _ in retry.active ? .artwork(Data([1])) : .unresolved(.unmatched) })
         let id = try XCTUnwrap(service.startSelectedCompletion(trackIDs: [track.id], options: .init()))
         _ = try await waitForSelectedCompletion(service, id: id)
         mutations.stopAcceptingNewMutations()
-        retry = true
+        retry.active = true
         let operation = try XCTUnwrap(service.retryMissingCovers(reportID: id, trackIDs: [track.id]))
         _ = try await waitForSelectedCompletion(service, id: operation)
         XCTAssertEqual(service.reviewRows(reportID: id).first?.findings[.cover], .saveFailed)
         XCTAssertFalse(track.hasArtwork)
         await service.quiesce()
         XCTAssertTrue(service.reviewRows(reportID: id).isEmpty)
+    }
+
+    func testReviewRefreshRemovesManualCoverBeforeRetryAndPreservesLyrics() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let repository = StubLibraryRepository()
+        let track = Track(title: "Song", artist: "Band", album: "Album")
+        await repository.addTrack(track)
+        let service = ImportEnrichmentService(
+            repository: repository, qqMusicCoverService: fixture.cache.qqMusicCoverService,
+            artistArtworkProviderCoordinator: fixture.cache.artistArtworkProviderCoordinator,
+            lyricsSearchCoordinator: fixture.cache.lyricsSearchCoordinator, amllDBService: fixture.cache.amllDBService,
+            selectedLookup: { _, _ in .unresolved(.unmatched) })
+        let id = try XCTUnwrap(service.startSelectedCompletion(trackIDs: [track.id], options: .init()))
+        _ = try await waitForSelectedCompletion(service, id: id)
+        track.markMetadataFieldsAsManual(["artwork"])
+        await service.refreshReviewCovers(reportID: id)
+        XCTAssertEqual(service.reviewRows(reportID: id).first?.findings, [.lyrics: .unmatched, .trackMetadata: .unmatched])
+        XCTAssertNil(service.retryMissingCovers(reportID: id, trackIDs: [track.id]))
+        await service.quiesce()
     }
 
     func testCoverReviewRetriesOnlyRequestedMissingArtworkAndRetainsOtherFindings() async throws {
@@ -144,14 +234,14 @@ final class ImportPlannerCommitterTests: XCTestCase {
         let first = Track(title: "First", artist: "Artist", album: "Album")
         let other = Track(title: "Other")
         await repository.addTracks([first, other])
-        var retry = false
+        let retry = RetryPhase()
         var requests: [ImportEnrichmentPart] = []
         let service = ImportEnrichmentService(
             repository: repository, qqMusicCoverService: fixture.cache.qqMusicCoverService,
             artistArtworkProviderCoordinator: fixture.cache.artistArtworkProviderCoordinator,
             lyricsSearchCoordinator: fixture.cache.lyricsSearchCoordinator, amllDBService: fixture.cache.amllDBService,
             selectedLookup: { part, query in
-                guard retry else { return .unresolved(.ambiguous) }
+                guard retry.active else { return .unresolved(.ambiguous) }
                 XCTAssertEqual(query.title, "First")
                 requests.append(part)
                 return .artwork(Data([1, 2, 3]))
@@ -159,7 +249,7 @@ final class ImportPlannerCommitterTests: XCTestCase {
         let id = try XCTUnwrap(service.startSelectedCompletion(trackIDs: [first.id, other.id], options: .init()))
         let report = try await waitForSelectedCompletion(service, id: id)
         XCTAssertEqual(report.rows.map(\.title), ["First", "Other"])
-        retry = true
+        retry.active = true
         other.artworkIsUserSelected = true
         let operation = try XCTUnwrap(service.retryMissingCovers(reportID: id, trackIDs: [first.id, other.id]))
         _ = try await waitForSelectedCompletion(service, id: operation)
@@ -167,7 +257,10 @@ final class ImportPlannerCommitterTests: XCTestCase {
         let remaining = service.reviewRows(reportID: id)
         XCTAssertEqual(remaining.first?.findings, [.lyrics: .ambiguous, .trackMetadata: .ambiguous])
         XCTAssertNil(other.artworkData)
-        XCTAssertEqual(remaining.last?.findings[.cover], .ambiguous)
+        XCTAssertEqual(remaining.last?.id, other.id)
+        XCTAssertNil(remaining.last?.findings[.cover])
+        XCTAssertEqual(remaining.last?.findings[.lyrics], .ambiguous)
+        XCTAssertNil(service.retryMissingCovers(reportID: id, trackIDs: [other.id]))
         XCTAssertNil(service.retryMissingCovers(reportID: UUID(), trackIDs: [first.id]))
         await service.quiesce()
     }
