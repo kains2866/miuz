@@ -41,7 +41,7 @@ final class FastArtworkMemoryCache: @unchecked Sendable {
     private nonisolated let lock = NSLock()
     private nonisolated(unsafe) var memoryGeneration: UInt64 = 0
 
-    nonisolated private init() {
+    nonisolated init() {
         // Row covers are about 31 KB each at 2x. The playlist warmup keeps a
         // window of about 500 rows around the viewport resident, so the limit
         // leaves room for that window plus the covers other lists still show.
@@ -63,12 +63,12 @@ final class FastArtworkMemoryCache: @unchecked Sendable {
         lock.withLock { memoryGeneration }
     }
 
-    nonisolated func storeAccent(_ color: NSColor?, forKey key: String, generation: UInt64? = nil) {
+    @discardableResult
+    nonisolated func storeAccent(_ color: NSColor?, forKey key: String, generation: UInt64) -> Bool {
         lock.withLock {
-            if let generation {
-                guard generation == memoryGeneration, !Task.isCancelled else { return }
-            }
+            guard generation == memoryGeneration, !Task.isCancelled else { return false }
             accentCache.setObject(RowArtworkAccent(color: color), forKey: key as NSString)
+            return true
         }
     }
 
