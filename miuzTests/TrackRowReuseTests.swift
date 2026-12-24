@@ -43,8 +43,19 @@ final class TrackRowReuseTests: XCTestCase {
         XCTAssertEqual(lhs, rhs)
     }
 
+    func testClearingThumbnailsRejectsLateArtworkAndAccentFromPreviousGeneration() {
+        let cache = FastArtworkMemoryCache()
+        let key = UUID().uuidString
+        let previous = cache.currentGeneration()
+        cache.removeAll()
+        XCTAssertFalse(cache.store(makeTestImage(color: .systemRed), forKey: key, generation: previous))
+        XCTAssertFalse(cache.storeAccent(.systemRed, forKey: key, generation: previous))
+        XCTAssertNil(cache.image(forKey: key))
+        XCTAssertNil(cache.accent(forKey: key))
+    }
+
     func testReuseResolverWithFastArtworkMemoryCacheReturnsNewCachedCoverSynchronously() {
-        let cache = FastArtworkMemoryCache.shared
+        let cache = FastArtworkMemoryCache()
         let trackA = makeRowModel(id: UUID(), title: "A", artworkIdentity: "reuse-test-A-\(UUID().uuidString)")
         let trackB = makeRowModel(id: UUID(), title: "B", artworkIdentity: "reuse-test-B-\(UUID().uuidString)")
         let trackC = makeRowModel(id: UUID(), title: "C", artworkIdentity: "reuse-test-C-\(UUID().uuidString)")
@@ -74,13 +85,14 @@ final class TrackRowReuseTests: XCTestCase {
     }
 
     func testReuseResolverWithFastArtworkMemoryCacheResolvesRichAccent() {
-        let cache = FastArtworkMemoryCache.shared
+        let cache = FastArtworkMemoryCache()
         let trackA = makeRowModel(id: UUID(), title: "A", artworkIdentity: "accent-test-A-\(UUID().uuidString)")
         let trackB = makeRowModel(id: UUID(), title: "B", artworkIdentity: "accent-test-B-\(UUID().uuidString)")
         let trackC = makeRowModel(id: UUID(), title: "C", artworkIdentity: "accent-test-C-\(UUID().uuidString)")
 
-        cache.storeAccent(.systemRed, forKey: trackA.highArtworkCacheKey)
-        cache.storeAccent(.systemGreen, forKey: trackB.highArtworkCacheKey)
+        let generation = cache.currentGeneration()
+        cache.storeAccent(.systemRed, forKey: trackA.highArtworkCacheKey, generation: generation)
+        cache.storeAccent(.systemGreen, forKey: trackB.highArtworkCacheKey, generation: generation)
 
         let resolvedB = TrackRowReuseResolver.resolvedAccent(
             isRichMode: true,

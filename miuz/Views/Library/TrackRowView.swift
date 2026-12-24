@@ -587,10 +587,11 @@ struct TrackRowView<MenuContent: View>: View {
         // Wait for the cover; this task runs again once it is on the row.
         guard let cover = displayedArtworkImage else { return }
 
+        let generation = FastArtworkMemoryCache.shared.currentGeneration()
         let accentColor = await Task.detached(priority: .utility) {
             ArtworkAssetStore.rowAccentColor(fromThumbnail: cover)
         }.value
-        FastArtworkMemoryCache.shared.storeAccent(accentColor, forKey: cacheKey)
+        guard FastArtworkMemoryCache.shared.storeAccent(accentColor, forKey: cacheKey, generation: generation) else { return }
         // `.task(id: artworkTintTaskIdentity)` cancels this task whenever the
         // row's identity, tint mode, missing status, or cover state changes.
         guard !Task.isCancelled else { return }

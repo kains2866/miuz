@@ -11,6 +11,12 @@ actor DeezerCoverService {
         var waiters: [UUID: CheckedContinuation<[CoverCandidate], Error>]
     }
     private var pending: [Query.Key: Pending] = [:]
+    private struct Throttle: Error { let seconds: TimeInterval }
+    private struct CachedAlbum {
+        let image: CoverCandidate
+        let expires: ContinuousClock.Instant
+    }
+    private var recentAlbums: [Query.Key: CachedAlbum] = [:]
     private var nextRequest = ContinuousClock.now
     private var cooldown = ContinuousClock.now
 
@@ -29,6 +35,7 @@ actor DeezerCoverService {
         guard let query = Query(artist: artist, album: album, title: title, duration: duration) else { return [] }
         let token = UUID()
         let key = query.key
+        if let cached = recentAlbums[key], cached.expires > .now { return [cached.image] }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 if pending[key] != nil {
@@ -39,11 +46,11 @@ actor DeezerCoverService {
                     let result: Result<[CoverCandidate], Error>
                     do {
                         result = .success(try await withCoverLookupTimeout(8) { try await self.resolve(query) })
-                    } catch Failure.rateLimited {
-                        if ContinuousClock.now >= cooldown { cooldown = .now + .seconds(10) }
-                        result = .failure(Failure.rateLimited)
                     } catch { result = .failure(error) }
                     guard !Task.isCancelled, let entry = pending.removeValue(forKey: key) else { return }
+                    if query.trackDuration == nil, case .success(let images) = result, let image = images.first {
+                        remember(image, for: key)
+                    }
                     for waiter in entry.waiters.values { waiter.resume(with: result) }
                 }
                 pending[key] = Pending(task: task, waiters: [token: continuation])
@@ -92,12 +99,10 @@ actor DeezerCoverService {
         }
 
         func matches(_ row: Row) -> Bool {
-            let title = LibraryTextNormalization.collapsedWhitespace(row.title).lowercased()
+            let title = row.qualifiedTitle
             guard LibraryTextNormalization.collapsedWhitespace(row.artist?.name).lowercased() == key.artist,
-                  title == key.name else { return false }
+                  CoverEdition.matches(title, key.name) else { return false }
             guard let trackDuration else { return row.album == nil }
-            let version = LibraryTextNormalization.collapsedWhitespace(row.title_version).lowercased()
-            guard version.isEmpty || title.hasSuffix(version) else { return false }
             guard let seconds = row.duration, seconds > 0, let album = row.album,
                   !LibraryNormalization.isUnknownAlbum(album.title) else { return false }
             return abs(trackDuration - seconds) <= 2
@@ -114,6 +119,13 @@ actor DeezerCoverService {
         let id: Int?
         let cover_xl: String?
         let cover_big: String?
+
+        var qualifiedTitle: String {
+            let name = LibraryTextNormalization.collapsedWhitespace(title)
+            let version = LibraryTextNormalization.collapsedWhitespace(title_version)
+            guard !version.isEmpty, !name.lowercased().hasSuffix(version.lowercased()) else { return name }
+            return "\(name) \(version)"
+        }
 
         var release: Album {
             album ?? Album(id: id, title: title, cover_xl: cover_xl, cover_big: cover_big)
@@ -142,16 +154,41 @@ actor DeezerCoverService {
         let data: [Row]?
     }
 
-    private func resolve(_ query: Query) async throws -> [CoverCandidate] {
-        // Recheck after each suspension so concurrent searches cannot start in a burst.
-        while ContinuousClock.now < nextRequest {
-            try await Task.sleep(until: nextRequest, clock: .continuous)
+    private func remember(_ image: CoverCandidate, for key: Query.Key) {
+        recentAlbums = recentAlbums.filter { $0.value.expires > .now }
+        var size = recentAlbums.values.reduce(image.imageData.count) { $0 + $1.image.imageData.count }
+        while recentAlbums.count >= 24 || size > 12_000_000 {
+            guard let oldest = recentAlbums.min(by: { $0.value.expires < $1.value.expires }) else { return }
+            size -= oldest.value.image.imageData.count
+            recentAlbums[oldest.key] = nil
         }
-        guard ContinuousClock.now >= cooldown else { throw Failure.rateLimited }
-        nextRequest = .now + .milliseconds(250)
+        recentAlbums[key] = CachedAlbum(image: image, expires: .now + .seconds(60))
+    }
+
+    private func resolve(_ query: Query) async throws -> [CoverCandidate] {
+        for attempt in 0...1 {
+            try Task.checkCancellation()
+            let earliest = max(nextRequest, cooldown)
+            guard earliest <= .now + .seconds(5) else { throw Failure.rateLimited }
+            while ContinuousClock.now < max(nextRequest, cooldown) {
+                guard cooldown <= .now + .seconds(5) else { throw Failure.rateLimited }
+                try await Task.sleep(until: max(nextRequest, cooldown), clock: .continuous)
+            }
+            try Task.checkCancellation()
+            nextRequest = .now + .milliseconds(250)
+            do { return try await searchOnce(query) }
+            catch let limit as Throttle {
+                let delay = max(limit.seconds, attempt == 0 ? 1 : 10)
+                cooldown = max(cooldown, .now + .seconds(min(delay, 86_400)))
+            }
+        }
+        throw Failure.rateLimited
+    }
+
+    private func searchOnce(_ query: Query) async throws -> [CoverCandidate] {
         let data = try await download(query.url, 512_000)
         let response = try JSONDecoder().decode(Response.self, from: data)
-        if response.error?.code == 4 { throw Failure.rateLimited }
+        if response.error?.code == 4 { throw Throttle(seconds: 1.5) }
         guard response.error == nil, let rows = response.data else { throw Failure.invalidResponse }
         let matches = rows.filter(query.matches)
         guard let row = matches.first, let id = row.release.id, id > 0 else { return [] }
@@ -160,7 +197,7 @@ actor DeezerCoverService {
         try Task.checkCancellation()
         let image = try await download(url, 5_000_000)
         let candidate = CoverCandidate(imageData: image, source: .deezer, sourceItemId: String(id),
-            matchedTitle: query.trackDuration == nil ? nil : row.title, matchedArtist: row.artist?.name,
+            matchedTitle: query.trackDuration == nil ? nil : row.qualifiedTitle, matchedArtist: row.artist?.name,
             matchedAlbum: row.release.title, imageURL: url.absoluteString)
         guard candidate.squarePixelSize > 0, candidate.resolution <= 4096,
               let source = CGImageSourceCreateWithData(image as CFData, nil),
@@ -175,13 +212,19 @@ actor DeezerCoverService {
         return URLSession(configuration: config)
     }()
 
+    nonisolated static func validate(_ http: HTTPURLResponse) throws {
+        if http.statusCode == 429 {
+            throw Throttle(seconds: CoverArtArchiveService.retryDelay(http.value(forHTTPHeaderField: "Retry-After")))
+        }
+        guard http.statusCode == 200 else { throw Failure.invalidResponse }
+    }
+
     private nonisolated static func fetch(_ url: URL, limit: Int) async throws -> Data {
         let request = URLRequest(url: url, timeoutInterval: 5)
         let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirects())
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
-        if http.statusCode == 429 { throw Failure.rateLimited }
-        guard http.statusCode == 200 else { throw Failure.invalidResponse }
+        try validate(http)
         guard response.expectedContentLength <= limit else { throw URLError(.dataLengthExceedsMaximum) }
         var data = Data()
         for try await byte in bytes {

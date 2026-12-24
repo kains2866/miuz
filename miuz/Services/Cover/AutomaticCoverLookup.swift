@@ -229,14 +229,16 @@ nonisolated extension AutomaticCoverLookup {
             fallback += [(.qq, recording), (.appleWeb, recording)]
         }
         if hasAlbum || hasTrack { fallback.append((.deezer, hasAlbum ? albumQuery : original)) }
-        if release != nil {
-            // A known release is more specific than any text-only result.
-            primary = [(.archive, albumQuery)]
-            fallback = []
-        } else if hasAlbum { fallback.append((.archive, albumQuery)) }
+        if release == nil && hasAlbum { fallback.append((.archive, albumQuery)) }
 
+        // A missing front image permits a verified album search. An outage or
+        // conflicting release must not silently select another edition.
+        var rounds = [primary, fallback]
+        if release != nil { rounds.insert([(.archive, albumQuery)], at: 0) }
         var failed = false, ambiguous = false
-        for (index, round) in [primary, fallback].enumerated() {
+        for (index, round) in rounds.enumerated() {
+            let directRelease = release != nil && index == 0
+            let lastRound = index == rounds.count - 1
             try Task.checkCancellation()
             let candidates = try await withThrowingTaskGroup(of: MissingCoverLookupOutcome.self) { group in
                 // One task per endpoint keeps QQ variants serial even when other sources race.
@@ -284,7 +286,7 @@ nonisolated extension AutomaticCoverLookup {
                             group.cancelAll()
                             return [candidate]
                         }
-                        if (candidate.meetsAutomaticTarget || index == 1) && !record.isEmpty && release == nil {
+                        if (candidate.meetsAutomaticTarget || lastRound) && !record.isEmpty && !directRelease {
                             group.cancelAll()
                             return matches
                         }
@@ -297,11 +299,12 @@ nonisolated extension AutomaticCoverLookup {
             }
             try Task.checkCancellation()
             if let best = CoverCandidateSorter.bestAutomaticCandidate(from: candidates) {
-                if record.isEmpty && candidates.contains(where: { $0.id != best.id && !ManualMusicSearch.exact(best.matchedAlbum, $0.matchedAlbum) }) {
+                if record.isEmpty && candidates.contains(where: { $0.id != best.id && ($0.imageData != best.imageData || !CoverEdition.matches(best.matchedAlbum, $0.matchedAlbum)) }) {
                     return .ambiguous
                 }
                 return .matched(best)
             }
+            if directRelease && (failed || ambiguous || !hasAlbum) { break }
         }
         return ambiguous ? .ambiguous : failed ? .lookupFailed : .unmatched
     }
@@ -321,7 +324,7 @@ nonisolated extension AutomaticCoverLookup {
             if image.source == .coverArtArchive, let release { return image.sourceItemId.flatMap(UUID.init(uuidString:)) == release }
             let recording = image.matchedTitle?.isEmpty == false
             if recording {
-                guard ManualMusicSearch.exact(original.title, image.matchedTitle),
+                guard CoverEdition.matches(original.title, image.matchedTitle),
                       ManualMusicSearch.exact(original.artist, image.matchedArtist) else { return false }
             }
             if original.album.isEmpty {
@@ -329,7 +332,7 @@ nonisolated extension AutomaticCoverLookup {
                 return recording && original.duration != nil && image.sourceItemId?.isEmpty == false
                     && !LibraryNormalization.searchSeedAlbum(image.matchedAlbum ?? "").isEmpty
             }
-            return ManualMusicSearch.exact(album.album, image.matchedAlbum)
+            return CoverEdition.matches(album.album, image.matchedAlbum)
                 && ManualMusicSearch.exact(album.artist, image.matchedArtist)
         }
         guard let best = CoverCandidateSorter.bestAutomaticCandidate(from: qualified) else { return .ambiguous }

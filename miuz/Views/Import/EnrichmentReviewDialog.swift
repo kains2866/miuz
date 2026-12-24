@@ -81,6 +81,7 @@ struct EnrichmentReviewDialog: View {
             }
         }
         .onChange(of: visibleIDs) { _, ids in selection.formIntersection(ids) }
+        .task(id: reportID) { await service.refreshReviewCovers(reportID: reportID) }
         .task(id: editIDs) {
             guard let editIDs else { return }
             let ids = editIDs.intersection(rows.map(\.id))

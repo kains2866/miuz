@@ -102,7 +102,7 @@ nonisolated enum CoverArtArchiveService {
                   let url = releaseSearchURL(artist: artist, album: album), let data = try await load(url) else { return [] }
             let results = try releases(from: data)
             matches = results.filter {
-                ManualMusicSearch.exact(album, $0.qualifiedTitle) && ManualMusicSearch.exact(artist, $0.artist)
+                CoverEdition.matches(album, $0.qualifiedTitle) && ManualMusicSearch.exact(artist, $0.artist)
             }
             if matches.isEmpty && !results.isEmpty { throw ArchiveError.ambiguous }
         }
