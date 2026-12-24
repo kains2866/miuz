@@ -114,6 +114,8 @@ struct CoverCandidateStripView: View {
             return .pink
         case .coverArtArchive:
             return .orange
+        case .deezer:
+            return .purple
         case .netease:
             return .red
         case .qqmusic:
