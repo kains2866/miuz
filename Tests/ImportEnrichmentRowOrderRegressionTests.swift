@@ -4,6 +4,16 @@ import Foundation
 struct ImportEnrichmentRowOrderRegressionTests {
     static func main() {
         preservesLiveRowsAndInvalidatesSortOrder()
+        var reports = (1...399).map { item("Song \($0)") }
+        for index in reports.indices { reports[index].setState(.noResults, for: .lyrics) }
+        reports[0].setState(.failed, for: .cover, reason: .saveFailed)
+        reports[1].setState(.noResults, for: .cover, reason: .ambiguous)
+        let rows = reports.compactMap(\.reviewRow)
+        precondition(rows.count == 399)
+        precondition(rows[0].findings == [.lyrics: .unmatched, .cover: .saveFailed])
+        precondition(rows[1].findings[.cover] == .ambiguous)
+        reports[0].setState(.completed, for: .cover)
+        precondition(reports[0].reviewRow?.findings == [.lyrics: .unmatched])
         print("Import enrichment row order regression passed")
 
         if CommandLine.arguments.contains("--benchmark") {

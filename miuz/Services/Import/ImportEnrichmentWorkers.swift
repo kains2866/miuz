@@ -76,13 +76,16 @@ nonisolated enum ImportEnrichmentWorker {
         artist: String,
         album: String,
         duration: Double? = nil,
+        albumArtist: String? = nil,
+        releaseMBID: String? = nil,
+        upgrading: Bool = false,
         qqMusicCoverService: QQMusicCoverService,
         albumPool: AlbumContentLookupPool? = nil,
         albumScope: String? = nil
     ) async -> ImportCoverLookupOutcome {
         if let albumPool, let albumScope {
-            return await albumPool.covers.value(for: albumScope) {
-                await Self.fetchCover(title: nil, artist: artist, album: album, duration: nil, qqMusicCoverService: qqMusicCoverService)
+            return await albumPool.covers.value(for: albumScope + (upgrading ? "|upgrade" : "|missing")) {
+                await Self.fetchCover(title: nil, artist: artist, album: album, duration: nil, releaseMBID: releaseMBID, upgrading: upgrading, qqMusicCoverService: qqMusicCoverService)
             }
         }
 
@@ -94,31 +97,37 @@ nonisolated enum ImportEnrichmentWorker {
         let hasValidTitle = normalizedTitle?.isEmpty == false
         let hasValidAlbum = !normalizedAlbum.isEmpty && !LibraryNormalization.isUnknownAlbum(normalizedAlbum)
 
-        guard hasValidTitle || hasValidAlbum else {
+        guard hasValidTitle || hasValidAlbum || releaseMBID.flatMap(UUID.init(uuidString:)) != nil else {
             return .noResults
         }
 
         do {
-            let selected = try await withCoverLookupTimeout(
+            let outcome = try await withCoverLookupTimeout(
                 CoverLookupConfiguration.importPerTrackTimeout
-            ) {
-                try Task.checkCancellation()
-                return try await AutomaticCoverLookup.search(
-                    title: normalizedTitle,
-                    artist: normalizedArtist,
-                    album: normalizedAlbum,
-                    duration: duration,
-                    qqMusic: qqMusicCoverService
+            ) { () async throws -> MissingCoverLookupOutcome in
+                if upgrading {
+                    let candidate = try await AutomaticCoverLookup.search(
+                        title: normalizedTitle, artist: normalizedArtist, album: normalizedAlbum,
+                        duration: duration, qqMusic: qqMusicCoverService
+                    )
+                    return candidate.map(MissingCoverLookupOutcome.matched) ?? .unmatched
+                }
+                return try await AutomaticCoverLookup.missing(
+                    title: normalizedTitle, artist: normalizedArtist, album: normalizedAlbum,
+                    albumArtist: albumArtist, duration: duration, releaseMBID: releaseMBID, qqMusic: qqMusicCoverService
                 )
             }
             try Task.checkCancellation()
-
-            guard let selected else {
-                return .noResults
+            switch outcome {
+            case .matched(let candidate):
+                guard let data = ArtworkDataNormalizer.originalData(from: candidate.imageData) else {
+                    return .failed(CoverDownloadError.invalidImageData.localizedDescription)
+                }
+                return .completed(data)
+            case .unmatched: return .noResults
+            case .ambiguous: return .ambiguous
+            case .lookupFailed: return .failed(URLError(.cannotLoadFromNetwork).localizedDescription)
             }
-
-            guard let data = ArtworkDataNormalizer.originalData(from: selected.imageData) else { return .noResults }
-            return .completed(data)
         } catch let error as CoverLookupTimeoutError {
             Log.warning(
                 "Import cover fetch timed out for \(normalizedArtist) - \(normalizedAlbum): \(error)",
@@ -178,11 +187,7 @@ nonisolated struct ImportArtistArtworkResult: Sendable {
     let outcome: ImportArtistArtworkOutcome
 }
 
-nonisolated enum ImportAlbumArtworkOutcome: Sendable {
-    case completed(Data)
-    case noResults
-    case failed(String)
-}
+typealias ImportAlbumArtworkOutcome = ImportCoverLookupOutcome
 
 // MARK: - Metadata Enrichment Worker
 
@@ -352,13 +357,14 @@ nonisolated enum MetadataEnrichmentWorker {
     static func fetchAlbumArtwork(
         album: String,
         artist: String,
+        releaseMBID: String? = nil,
         qqMusicCoverService: QQMusicCoverService,
         albumPool: AlbumContentLookupPool? = nil,
         albumScope: String? = nil
     ) async -> ImportAlbumArtworkOutcome {
         if let albumPool, let albumScope {
             return await albumPool.artwork.value(for: albumScope) {
-                await Self.fetchAlbumArtwork(album: album, artist: artist, qqMusicCoverService: qqMusicCoverService)
+                await Self.fetchAlbumArtwork(album: album, artist: artist, releaseMBID: releaseMBID, qqMusicCoverService: qqMusicCoverService)
             }
         }
 
@@ -367,31 +373,12 @@ nonisolated enum MetadataEnrichmentWorker {
         guard !cleanAlbum.isEmpty, !LibraryNormalization.isUnknownAlbum(cleanAlbum) else {
             return .noResults
         }
-        let outcome = await ImportEnrichmentWorker.fetchCover(
+        return await ImportEnrichmentWorker.fetchCover(
             title: nil,
             artist: artist,
             album: album,
-            duration: nil,
+            duration: nil, releaseMBID: releaseMBID,
             qqMusicCoverService: qqMusicCoverService
         )
-        switch outcome {
-        case .completed(let data):
-            return .completed(data)
-        case .noResults:
-            return .noResults
-        case .failed(let message):
-            if message.contains("超时") {
-                Log.warning(
-                    "Import album artwork timed out for \(artist) - \(album): \(message)",
-                    category: .import
-                )
-            } else {
-                Log.warning(
-                    "Import album artwork failed for \(artist) - \(album): \(message)",
-                    category: .import
-                )
-            }
-            return .failed(message)
-        }
     }
 }
