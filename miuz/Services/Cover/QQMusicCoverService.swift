@@ -21,6 +21,9 @@ actor QQMusicCoverService {
         let candidates: [QQMusicArtworkCandidate]
     }
 
+    private enum Endpoint: Sendable { case track, album }
+    private typealias RawCandidate = (endpoint: Endpoint, candidate: QQMusicArtworkCandidate)
+
     private struct CoverQuery: Sendable {
         let title: String?
         let artist: String
@@ -82,14 +85,14 @@ actor QQMusicCoverService {
         )
 
         var scored: [(candidate: QQMusicArtworkCandidate, confidence: Double)] = []
-        for candidate in rawCandidates {
+        for (endpoint, candidate) in rawCandidates {
             let helperConf = candidate.confidence ?? 0
             Log.info(
                 "[QQMusicCover] raw[\(candidate.source)] title=\(candidate.title ?? "-") artist=\(candidate.artist ?? candidate.artistName ?? "-") album=\(candidate.album ?? "-") imageURL=\(candidate.imageURL ?? "-") helperConf=\(String(format: "%.2f", helperConf))",
                 category: .import
             )
             var rejectReason: String?
-            let strictScore = Self.scoreAndDiagnose(candidate, for: query, rejectReason: &rejectReason)
+            let strictScore = Self.scoreAndDiagnose(candidate, from: endpoint, for: query, rejectReason: &rejectReason)
             let scoreValue: Double?
             if manualSuggestions {
                 let suggestionScore = Self.manualConfidence(candidate, for: query)
@@ -135,6 +138,7 @@ actor QQMusicCoverService {
 
         var results: [CoverCandidate] = []
         var seenImageURLs = Set<String>()
+        var successfulTargets = Set<String>()
 
         for item in scored {
             try Task.checkCancellation()
@@ -147,16 +151,22 @@ actor QQMusicCoverService {
                 Log.info("[QQMusicCover] skipped: invalid imageURL=\(rawImageURL) title=\(item.candidate.title ?? "-")", category: .import)
                 continue
             }
+            let albumID = trimmed(item.candidate.albumMid)
+            let songID = trimmed(item.candidate.songMid)
+            let target = albumID.map { "album:\($0)" } ?? songID.map { "song:\($0)" }
+            if let target, successfulTargets.contains(target) { continue }
             guard seenImageURLs.insert(imageURL).inserted else {
                 Log.info("[QQMusicCover] skipped: duplicate imageURL=\(imageURL) title=\(item.candidate.title ?? "-")", category: .import)
                 continue
             }
 
             do {
-                let imageData = try await imageData(for: imageURL)
-                let sourceItemId = item.candidate.albumMid
-                    ?? item.candidate.songMid
-                    ?? Self.cacheKey("image:\(imageURL)")
+                let imageData = try await imageData(for: imageURL, isValid: {
+                    Self.isValidArtwork($0)
+                })
+                try Task.checkCancellation()
+                if let target { successfulTargets.insert(target) }
+                let sourceItemId = albumID ?? songID ?? Self.cacheKey("image:\(imageURL)")
                 results.append(
                     CoverCandidate(
                         imageData: imageData,
@@ -172,12 +182,18 @@ actor QQMusicCoverService {
                 if stopAtTarget,
                    CoverCandidateSorter.bestAutomaticCandidate(from: results.filter(\.meetsAutomaticTarget)) != nil { break }
             } catch {
+                try Task.checkCancellation()
+                if error is CancellationError || (error as? URLError)?.code == .cancelled {
+                    throw CancellationError()
+                }
                 let nsErr = error as NSError
                 Log.warning("[QQMusicCover] download failed: url=\(imageURL) code=\(nsErr.code) domain=\(nsErr.domain) \(error)", category: .import)
             }
         }
 
+        try Task.checkCancellation()
         guard !results.isEmpty else {
+            if !seenImageURLs.isEmpty { throw QQMusicCoverError.imageDownloadFailed }
             Log.info("[QQMusicCover] no usable candidates after image download/filtering", category: .import)
             throw QQMusicCoverError.noResults
         }
@@ -279,8 +295,8 @@ actor QQMusicCoverService {
         return CoverCandidateSorter.sorted(results)
     }
 
-    private func fetchRawCandidates(for query: CoverQuery, cancelsWithCaller: Bool = false) async throws -> [QQMusicArtworkCandidate] {
-        var results: [QQMusicArtworkCandidate] = []
+    private func fetchRawCandidates(for query: CoverQuery, cancelsWithCaller: Bool = false) async throws -> [RawCandidate] {
+        var results: [RawCandidate] = []
         var firstError: Error?
         let helper = self.helper
 
@@ -301,7 +317,7 @@ actor QQMusicCoverService {
                                 )
                             }
                         }
-                    )
+                    ).map { (.track, $0) }
                 )
             } catch {
                 firstError = error
@@ -325,7 +341,7 @@ actor QQMusicCoverService {
                                 )
                             }
                         }
-                    )
+                    ).map { (.album, $0) }
                 )
             } catch {
                 firstError = firstError ?? error
@@ -333,7 +349,7 @@ actor QQMusicCoverService {
             }
         }
 
-        results = deduplicated(results)
+        try Task.checkCancellation()
         if results.isEmpty, let firstError {
             throw firstError
         }
@@ -394,7 +410,7 @@ actor QQMusicCoverService {
         let originalRedirects = portrait.map { _ in QQMusicPortraitRedirectPolicy(url: originalURL) }
         async let originalData = withCoverLookupTimeout(remaining) {
             try await self.imageData(for: originalURL, redirects: originalRedirects, isValid: {
-                Self.isValidArtistImage($0)
+                Self.isValidArtwork($0)
             })
         }
 
@@ -404,7 +420,7 @@ actor QQMusicCoverService {
                 let redirects = QQMusicPortraitRedirectPolicy(url: upgradedURL)
                 let data = try await withCoverLookupTimeout(upgradeTimeout) {
                     try await self.imageData(for: upgradedURL, redirects: redirects, isValid: {
-                        Self.isValidArtistImage($0, requireUpgrade: true)
+                        Self.isValidArtwork($0, requireUpgrade: true)
                     })
                 }
                 return (data, upgradedURL)
@@ -421,7 +437,7 @@ actor QQMusicCoverService {
         return Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
     }
 
-    private nonisolated static func isValidArtistImage(_ data: Data, requireUpgrade: Bool = false) -> Bool {
+    private nonisolated static func isValidArtwork(_ data: Data, requireUpgrade: Bool = false) -> Bool {
         let jpegStartMarker: [UInt8] = [0xFF, 0xD8]
         let jpegEndMarker: [UInt8] = [0xFF, 0xD9]
         if data.starts(with: jpegStartMarker), !data.suffix(2).elementsEqual(jpegEndMarker) {
@@ -592,18 +608,6 @@ actor QQMusicCoverService {
         return Self.cacheKey(normalized)
     }
 
-    private func deduplicated(_ candidates: [QQMusicArtworkCandidate]) -> [QQMusicArtworkCandidate] {
-        var seen = Set<String>()
-        var result: [QQMusicArtworkCandidate] = []
-        for candidate in candidates {
-            let key = candidate.albumMid ?? candidate.songMid ?? candidate.imageURL ?? UUID().uuidString
-            if seen.insert(key).inserted {
-                result.append(candidate)
-            }
-        }
-        return result
-    }
-
     private func metadataCacheDirectory() -> URL {
         cacheRoot().appendingPathComponent("Metadata", isDirectory: true)
     }
@@ -616,12 +620,13 @@ actor QQMusicCoverService {
         cacheRootURL
     }
 
-    private nonisolated static func score(
-        _ candidate: QQMusicArtworkCandidate,
-        for query: CoverQuery
-    ) -> Double? {
-        var ignored: String?
-        return scoreAndDiagnose(candidate, for: query, rejectReason: &ignored)
+    // The fuzzy matcher strips edition and recording qualifiers. Keep them for identity checks.
+    private nonisolated static func sameIdentity(_ lhs: String?, _ rhs: String?) -> Bool {
+        func key(_ value: String?) -> String {
+            ExternalPlaybackTextNormalizer.normalizedKey(value).filter { $0.isLetter || $0.isNumber }
+        }
+        let source = key(lhs)
+        return !source.isEmpty && source == key(rhs)
     }
 
     /// Suggestions are never gated by the automatic matcher's hard rejects.
@@ -640,157 +645,55 @@ actor QQMusicCoverService {
 
     private nonisolated static func scoreAndDiagnose(
         _ candidate: QQMusicArtworkCandidate,
+        from endpoint: Endpoint,
         for query: CoverQuery,
         rejectReason: inout String?
     ) -> Double? {
         let helperConfidence = min(max(candidate.confidence ?? 0.70, 0), 1)
 
-        if let queryTitle = query.title, !queryTitle.isEmpty {
-            let sourceTitle = ExternalPlaybackTextNormalizer.normalize(queryTitle)
-            let candidateTitle = ExternalPlaybackTextNormalizer.normalize(candidate.title)
+        guard sameIdentity(query.artist, candidate.artist ?? candidate.artistName) else {
+            rejectReason = "artist mismatch or missing artist"
+            return nil
+        }
+        let hasAlbum = !query.album.isEmpty
+        guard !hasAlbum || sameIdentity(query.album, candidate.album) else {
+            rejectReason = "album or edition mismatch"
+            return nil
+        }
 
-            // Hard-reject gate: short single-token titles with edit distance > 1.
-            // This prevents "Colors" from being accepted as "Closer" (ed=2).
-            // Checked before the fuzzy-score floor so artist score cannot override it.
-            if !candidateTitle.compact.isEmpty,
-               ExternalPlaybackTextNormalizer.hasShortTitleConflict(sourceTitle, candidateTitle) {
-                rejectReason = "short-title conflict: query=\"\(queryTitle)\" candidate=\"\(candidate.title ?? "-")\""
+        switch endpoint {
+        case .album:
+            guard hasAlbum else {
+                rejectReason = "missing album identity"
                 return nil
             }
+            // An album result describes a release, independent of the seed track.
+            let helperWeight = helperConfidence >= 0.80 ? 0.18 : 0.06
+            return 1 - helperWeight * (1 - helperConfidence)
 
-            let titleScore = ExternalPlaybackTextNormalizer.stringSimilarity(sourceTitle, candidateTitle)
-
-            // For short single-token pairs that survived the hard-reject gate (edit distance ≤ 1),
-            // require a higher fuzzy floor than the general 0.50 threshold.
-            let bothShort = ExternalPlaybackTextNormalizer.isShortSingleToken(sourceTitle)
-                && ExternalPlaybackTextNormalizer.isShortSingleToken(candidateTitle)
-            let titleFloor: Double = bothShort
-                ? ExternalPlaybackTextNormalizer.shortTitleFuzzyFloor
-                : 0.50
-
-            guard ExternalPlaybackTextNormalizer.titleAccepted(
-                source: sourceTitle,
-                candidate: candidateTitle
-            ) else {
-                rejectReason = "title mismatch: score=\(String(format: "%.2f", titleScore)) floor=\(String(format: "%.2f", titleFloor)) query=\"\(queryTitle)\" candidate=\"\(candidate.title ?? "-")\""
+        case .track:
+            guard sameIdentity(query.title, candidate.title) else {
+                rejectReason = "track title or version mismatch"
                 return nil
             }
-
-            let sourceArtist = ExternalPlaybackTextNormalizer.normalizeArtist(query.artist)
-            let artistIsUnknown = LibraryNormalization.isUnknownArtist(query.artist)
-            if artistIsUnknown,
-               query.title?.isEmpty == false,
-               let sourceDuration = query.duration,
-               sourceDuration > 0
-            {
-                // No artist to confirm the match, so the duration must.
-                guard ExternalPlaybackTextNormalizer.durationSupportsArtistlessMatch(
-                    source: sourceDuration,
-                    candidate: Double(candidate.duration ?? 0)
-                ) else {
-                    rejectReason = "unknown artist and duration mismatch: source=\(sourceDuration) candidate=\(candidate.duration ?? 0)"
-                    return nil
-                }
-            }
-            let artistScore: Double
-            if artistIsUnknown {
-                artistScore = 0.5
-            } else {
-                let candidateArtist = ExternalPlaybackTextNormalizer.normalizeArtist(
-                    candidate.artist ?? candidate.artistName
-                )
-                artistScore = ExternalPlaybackTextNormalizer.artistSimilarity(sourceArtist, candidateArtist)
-                guard artistScore >= 0.22 else {
-                    rejectReason = "artist mismatch: score=\(String(format: "%.2f", artistScore)) query=\"\(query.artist)\" candidate=\"\(candidate.artist ?? candidate.artistName ?? "-")\""
-                    return nil
-                }
-            }
-
+            let sourceDuration = query.duration ?? 0
             let candidateDuration = Double(candidate.duration ?? 0)
-            // Album-source candidates have nil/empty title; the title guard above passed only
-            // via sourceTitle.compact.contains("") == true, so titleScore is 0.
-            // hasObviousConflict would always reject them on the titleScore < 0.45 branch.
-            // Skip the title component of the conflict check for those candidates.
-            if !candidateTitle.compact.isEmpty {
-                if ExternalPlaybackTextNormalizer.hasObviousConflict(
-                    titleScore: titleScore,
-                    artistScore: artistScore,
-                    sourceDuration: query.duration ?? 0,
-                    candidateDuration: candidateDuration
-                ) {
-                    rejectReason = "obvious conflict: titleScore=\(String(format: "%.2f", titleScore)) artistScore=\(String(format: "%.2f", artistScore)) sourceDuration=\(query.duration ?? 0) candidateDuration=\(candidateDuration)"
-                    return nil
-                }
-            } else if (query.duration ?? 0) > 0, candidateDuration > 0,
-                      abs((query.duration ?? 0) - candidateDuration) > 45
-            {
-                rejectReason = "duration conflict (album-source): source=\(query.duration ?? 0) candidate=\(candidateDuration)"
+            let hasDuration = sourceDuration > 0 && candidateDuration > 0
+            guard hasAlbum || hasDuration else {
+                rejectReason = "missing recording evidence"
                 return nil
             }
-
-            let sourceAlbum = ExternalPlaybackTextNormalizer.normalize(query.album)
-            let candidateAlbum = ExternalPlaybackTextNormalizer.normalize(candidate.album)
-            let albumScore = sourceAlbum.compact.isEmpty || candidateAlbum.compact.isEmpty
-                ? 0.5
-                : ExternalPlaybackTextNormalizer.stringSimilarity(sourceAlbum, candidateAlbum)
             let durationScore = ExternalPlaybackTextNormalizer.durationScore(
-                source: query.duration ?? 0,
-                candidate: candidateDuration
+                source: sourceDuration, candidate: candidateDuration
             )
-
-            var score = titleScore * 0.46
-                + artistScore * 0.28
-                + durationScore * 0.18
-                + albumScore * 0.06
-                + helperConfidence * 0.02
-            score -= variantMismatchPenalty(
-                sourceTitle: queryTitle,
-                candidateTitle: candidate.title,
-                sourceAlbum: query.album,
-                candidateAlbum: candidate.album
-            )
-            return min(max(score, 0), 1)
+            // The shared duration score drops below 0.55 beyond twelve seconds.
+            guard !hasDuration || durationScore >= 0.55 else {
+                rejectReason = "recording duration mismatch"
+                return nil
+            }
+            // Exact title and artist retain their original combined weight.
+            return 0.74 + durationScore * 0.18 + (hasAlbum ? 0.06 : 0.03) + helperConfidence * 0.02
         }
-
-        // Album-only path (no query title)
-        let sourceAlbum = ExternalPlaybackTextNormalizer.normalize(query.album)
-        let candidateAlbum = ExternalPlaybackTextNormalizer.normalize(candidate.album)
-        let albumScore = ExternalPlaybackTextNormalizer.stringSimilarity(sourceAlbum, candidateAlbum)
-        let highConf = helperConfidence >= 0.80
-        guard albumScore >= 0.45
-                || candidateAlbum.compact.contains(sourceAlbum.compact)
-                || sourceAlbum.compact.contains(candidateAlbum.compact)
-                || highConf
-        else {
-            rejectReason = "album mismatch: albumScore=\(String(format: "%.2f", albumScore)) helperConf=\(String(format: "%.2f", helperConfidence)) query=\"\(query.album)\" candidate=\"\(candidate.album ?? "-")\""
-            return nil
-        }
-
-        let sourceArtist = ExternalPlaybackTextNormalizer.normalizeArtist(query.artist)
-        let candidateArtist = ExternalPlaybackTextNormalizer.normalizeArtist(
-            candidate.artist ?? candidate.artistName
-        )
-        let artistScore = sourceArtist.text.compact.isEmpty
-            ? 0.5
-            : ExternalPlaybackTextNormalizer.artistSimilarity(sourceArtist, candidateArtist)
-        guard artistScore >= 0.18 else {
-            rejectReason = "artist mismatch (album-only): artistScore=\(String(format: "%.2f", artistScore)) query=\"\(query.artist)\" candidate=\"\(candidate.artist ?? candidate.artistName ?? "-")\""
-            return nil
-        }
-
-        // When the helper has high confidence, boost its weight to reduce the penalty from
-        // complex album names (movie soundtracks, EP/Single titles, long subtitles, etc.).
-        // Weights always sum to 1.0: albumWeight + 0.34 + confWeight = 1.0.
-        let confWeight: Double = highConf ? 0.18 : 0.06
-        let albumWeight: Double = highConf ? 0.48 : 0.60
-        var score = albumScore * albumWeight + artistScore * 0.34 + helperConfidence * confWeight
-        score -= variantMismatchPenalty(
-            sourceTitle: nil,
-            candidateTitle: candidate.title,
-            sourceAlbum: query.album,
-            candidateAlbum: candidate.album
-        )
-        return min(max(score, 0), 1)
     }
 
     private nonisolated static func scoreArtist(
@@ -813,19 +716,6 @@ actor QQMusicCoverService {
             score -= 0.10
         }
         return min(max(score, 0), 1)
-    }
-
-    private nonisolated static func variantMismatchPenalty(
-        sourceTitle: String?,
-        candidateTitle: String?,
-        sourceAlbum: String,
-        candidateAlbum: String?
-    ) -> Double {
-        let sourceHasVariant = containsVariantMarker(sourceTitle)
-            || containsVariantMarker(sourceAlbum)
-        let candidateHasVariant = containsVariantMarker(candidateTitle)
-            || containsVariantMarker(candidateAlbum)
-        return sourceHasVariant == candidateHasVariant ? 0 : 0.14
     }
 
     private nonisolated static func containsVariantMarker(_ value: String?) -> Bool {
