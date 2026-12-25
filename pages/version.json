@@ -1,12 +1,12 @@
 {
-  "latestVersion": "2.6.3",
-  "build_number": 32,
-  "releaseURL": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.3",
-  "notes": "miuz 2.6.3（构建 32）适用于 Apple Silicon（arm64），macOS 26 或更高版本。新增补全结果逐项复核和封面重试，增加封面来源，改进同名歌曲及不同发行版本的匹配，保留手动移除的封面。",
-  "version": "2.6.3",
-  "build": "32",
+  "latestVersion": "2.6.4",
+  "build_number": 33,
+  "releaseURL": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.4",
+  "notes": "miuz 2.6.4（构建 33）适用于 Apple Silicon（arm64），macOS 26 或更高版本。全新「声涟」近白多层 Liquid Glass 应用图标（同步适配浅色与深色外观），并为自动补全后仍缺封面的歌曲与专辑新增 6 套确定性抽象模板封面，保留后续自动补全与手动换图能力。",
+  "version": "2.6.4",
+  "build": "33",
   "channel": "production",
-  "release_notes_url": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.3",
-  "dmg_url": "https://github.com/kains2866/miuz-releases/releases/download/v2.6.3/miuz-2.6.3-macOS-arm64.dmg",
-  "generated_at": "2026-12-24T02:23:03Z"
+  "release_notes_url": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.4",
+  "dmg_url": "https://github.com/kains2866/miuz-releases/releases/download/v2.6.4/miuz-2.6.4-macOS-arm64.dmg",
+  "generated_at": "2026-12-25T11:23:00Z"
 }
