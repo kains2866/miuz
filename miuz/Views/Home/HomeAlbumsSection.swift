@@ -201,6 +201,7 @@ private struct HomeAlbumCard: View {
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(LibraryCacheServices.self) private var cacheServices
     @State private var image: NSImage?
+    @State private var hasCompletedArtworkLoad = false
     @Environment(\.colorScheme) private var colorScheme
 
     init(
@@ -270,7 +271,8 @@ private struct HomeAlbumCard: View {
                         clipShape: .continuous,
                         iconSize: 32,
                         iconOpacity: 0.0,
-                        themeColor: Color.primary.opacity(0.04)
+                        themeColor: Color.primary.opacity(0.04),
+                        templateSeed: hasCompletedArtworkLoad ? album.canonicalKey : nil
                     )
                 }
             }
@@ -327,6 +329,7 @@ private struct HomeAlbumCard: View {
     }
 
     private func loadImage() async {
+        defer { hasCompletedArtworkLoad = true }
         let pixelSide = mode.homeAlbumRailPixelSide
         let targetSize = CGSize(width: pixelSide, height: pixelSide)
         let loaded: NSImage?

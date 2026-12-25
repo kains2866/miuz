@@ -156,7 +156,10 @@ struct SkinQueueTrackArtwork: View {
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped()
             } else {
-                ArtworkPlaceholderView.queueRow(artworkSize: min(proxy.size.width, proxy.size.height))
+                ArtworkPlaceholderView.queueRow(
+                    artworkSize: min(proxy.size.width, proxy.size.height),
+                    templateSeed: source == nil ? trackID.uuidString : nil
+                )
                     .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }

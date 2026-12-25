@@ -35,7 +35,14 @@ struct SkinArtworkComponent: View {
                         resource: motionArtwork(for: proxy.size),
                         isPlaying: snapshot.playback.isPlaying
                     ) {
-                        ArtworkPlaceholderView.nowPlaying(size: size, cornerRadius: configuration.number("cornerRadius", fallback: 12))
+                        ArtworkPlaceholderView.nowPlaying(
+                            size: size,
+                            cornerRadius: configuration.number("cornerRadius", fallback: 12),
+                            templateSeed: FallbackCoverTemplate.resolvedSeed(
+                                trackID: snapshot.track?.id,
+                                fallbackTitle: snapshot.track?.title
+                            )
+                        )
                     }
                     .clipShape(RoundedRectangle(cornerRadius: configuration.number("cornerRadius", fallback: 12)))
                 }

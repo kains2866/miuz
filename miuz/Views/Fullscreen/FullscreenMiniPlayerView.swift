@@ -204,6 +204,13 @@ struct FullscreenMiniPlayerView: View {
                 displayArtist: playbackCoordinator.stablePresentation.artist,
                 emptyTitleKey: playbackCoordinator.stablePresentation.emptyTitleKey,
                 artworkImage: artworkImage,
+                fallbackArtworkSeed: playbackCoordinator.stablePresentation.hasTrack
+                    ? FallbackCoverTemplate.resolvedSeed(
+                        trackID: playbackCoordinator.stablePresentation.artworkDisplayTrackID
+                            ?? playbackCoordinator.stablePresentation.localTrack?.id,
+                        fallbackTitle: playbackCoordinator.stablePresentation.title
+                    )
+                    : nil,
                 isPlaying: playbackCoordinator.stablePresentation.isPlaying,
                 scale: scale,
                 textForegroundProfile: miniPlayerTextForegroundProfile,
@@ -715,6 +722,7 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
     let displayArtist: String
     let emptyTitleKey: String
     let artworkImage: NSImage?
+    let fallbackArtworkSeed: String?
     let isPlaying: Bool
     let scale: CGFloat
     let textForegroundProfile: PlusBlendTextForegroundProfile
@@ -747,6 +755,7 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
             && lhs.displayArtist == rhs.displayArtist
             && lhs.emptyTitleKey == rhs.emptyTitleKey
             && lhs.artworkImage === rhs.artworkImage
+            && lhs.fallbackArtworkSeed == rhs.fallbackArtworkSeed
             && lhs.isPlaying == rhs.isPlaying
             && lhs.scale == rhs.scale
             && lhs.textForegroundProfile == rhs.textForegroundProfile
@@ -825,7 +834,11 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
             }
             .frame(width: artworkSize, height: artworkSize)
         } else {
-            ArtworkPlaceholderView.fullscreenMiniPlayer(artworkSize: 44, scale: scale)
+            ArtworkPlaceholderView.fullscreenMiniPlayer(
+                artworkSize: 44,
+                scale: scale,
+                templateSeed: hasTrack ? fallbackArtworkSeed : nil
+            )
         }
     }
 
