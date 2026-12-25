@@ -1,9 +1,52 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" rx="228" fill="#271C38"/>
-  <path d="M733 327C681 264 602 224 512 224C353 224 224 353 224 512C224 671 353 800 512 800C579 800 641 777 690 738"
-        fill="none" stroke="#F8EDFF" stroke-width="60" stroke-linecap="round"/>
-  <rect x="393" y="441" width="60" height="142" rx="30" fill="#FF967E"/>
-  <rect x="482" y="374" width="60" height="276" rx="30" fill="#FF967E"/>
-  <rect x="571" y="409" width="60" height="206" rx="30" fill="#FF967E"/>
-  <circle cx="784" cy="571" r="32" fill="#FF967E"/>
+  <defs>
+    <linearGradient id="bg" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F1F4F9"/>
+    </linearGradient>
+    <linearGradient id="outer" x1="0.1" y1="0.1" x2="0.9" y2="0.9">
+      <stop offset="0%" stop-color="#A68BFF"/>
+      <stop offset="100%" stop-color="#5CC8FF"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0.1" y1="0.1" x2="0.9" y2="0.9">
+      <stop offset="0%" stop-color="#3CE0D0"/>
+      <stop offset="100%" stop-color="#558BFF"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0.1" y1="0.1" x2="0.9" y2="0.9">
+      <stop offset="0%" stop-color="#FF6688"/>
+      <stop offset="100%" stop-color="#FFB36B"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FFECE0"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#1A2440" flood-opacity="0.12"/>
+    </filter>
+    <filter id="coreShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#7A2A3B" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+  <rect x="12" y="12" width="1000" height="1000" rx="224" fill="url(#bg)" stroke="#E3E8F2" stroke-width="6"/>
+  <g filter="url(#softShadow)">
+    <circle cx="486" cy="500" r="316" fill="url(#outer)" fill-opacity="0.68"/>
+    <circle cx="486" cy="500" r="314" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  </g>
+  <g filter="url(#softShadow)">
+    <circle cx="582" cy="560" r="266" fill="url(#mid)" fill-opacity="0.72"/>
+    <circle cx="582" cy="560" r="264" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  </g>
+  <g filter="url(#softShadow)">
+    <circle cx="502" cy="556" r="206" fill="url(#inner)" fill-opacity="0.82"/>
+    <circle cx="502" cy="556" r="204" fill="none" stroke="url(#rim)" stroke-width="4"/>
+  </g>
+  <g filter="url(#coreShadow)">
+    <circle cx="524" cy="532" r="82" fill="url(#core)"/>
+    <circle cx="524" cy="532" r="80.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="3"/>
+  </g>
 </svg>
