@@ -87,6 +87,12 @@ struct MiniPlayerView: View {
                     displayArtist: presentation.artist,
                     emptyTitleKey: presentation.emptyTitleKey,
                     artworkImage: artworkImage,
+                    fallbackArtworkSeed: presentation.hasTrack
+                        ? FallbackCoverTemplate.resolvedSeed(
+                            trackID: presentation.artworkDisplayTrackID ?? presentation.localTrack?.id,
+                            fallbackTitle: presentation.title
+                        )
+                        : nil,
                     isPlaying: presentation.isPlaying,
                     contextMenuRefreshTrigger: libraryVM.refreshTrigger,
                     isFullscreenPresented: fullscreenWindowManager.isFullscreenPlayerPresented,
@@ -705,6 +711,7 @@ private struct MiniPlayerLeftSection: View, Equatable {
     let displayArtist: String
     let emptyTitleKey: String
     let artworkImage: NSImage?
+    let fallbackArtworkSeed: String?
     let isPlaying: Bool
     let contextMenuRefreshTrigger: Int
     let isFullscreenPresented: Bool
@@ -736,6 +743,7 @@ private struct MiniPlayerLeftSection: View, Equatable {
             && lhs.displayArtist == rhs.displayArtist
             && lhs.emptyTitleKey == rhs.emptyTitleKey
             && lhs.artworkImage === rhs.artworkImage
+            && lhs.fallbackArtworkSeed == rhs.fallbackArtworkSeed
             && lhs.isPlaying == rhs.isPlaying
             && lhs.contextMenuRefreshTrigger == rhs.contextMenuRefreshTrigger
             && lhs.isFullscreenPresented == rhs.isFullscreenPresented
@@ -819,7 +827,7 @@ private struct MiniPlayerLeftSection: View, Equatable {
             }
             .frame(width: 36, height: 36)
         } else {
-            ArtworkPlaceholderView.miniPlayer()
+            ArtworkPlaceholderView.miniPlayer(templateSeed: hasTrack ? fallbackArtworkSeed : nil)
         }
     }
 

@@ -238,7 +238,11 @@ struct ClassicArtworkCoverContainer: View {
             ) {
                 ArtworkPlaceholderView.nowPlaying(
                     size: min(context.contentSize.width, context.contentSize.height) * 0.5,
-                    cornerRadius: cornerRadius
+                    cornerRadius: cornerRadius,
+                    templateSeed: FallbackCoverTemplate.resolvedSeed(
+                        trackID: context.track?.id,
+                        fallbackTitle: context.track?.title
+                    )
                 )
             }
             .frame(width: size, height: size)
@@ -420,7 +424,11 @@ private struct AppleStyleArtworkCoverContainer: View {
                 ) {
                     ArtworkPlaceholderView.nowPlaying(
                         size: min(context.contentSize.width, context.contentSize.height) * 0.5,
-                        cornerRadius: cornerRadius
+                        cornerRadius: cornerRadius,
+                        templateSeed: FallbackCoverTemplate.resolvedSeed(
+                            trackID: context.track?.id,
+                            fallbackTitle: context.track?.title
+                        )
                     )
                 }
                 .frame(width: size, height: size)

@@ -353,7 +353,17 @@ struct LibraryDetailHeaderView: View {
     @ViewBuilder
     private var artworkPlaceholder: some View {
         let isCircle = config.isCircle
-        ArtworkPlaceholderView.header(size: Self.artworkSide, isCircle: isCircle)
+        let templateSeed: String? = switch config {
+        case .album(let entry, _):
+            entry.canonicalKey
+        default:
+            nil
+        }
+        ArtworkPlaceholderView.header(
+            size: Self.artworkSide,
+            isCircle: isCircle,
+            templateSeed: templateSeed
+        )
     }
 
     private var artworkClipShape: AnyShape {

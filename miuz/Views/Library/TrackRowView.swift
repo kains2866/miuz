@@ -68,6 +68,10 @@ struct TrackRowModel: Identifiable, Equatable {
             && lhs.artworkTrackID == rhs.artworkTrackID
     }
 
+    var hasArtworkSource: Bool {
+        (artworkData?.isEmpty == false) || artworkFileURL != nil
+    }
+
     var highArtworkCacheKey: String {
         let scale = NSScreen.main?.backingScaleFactor ?? 2.0
         let side = max(1, Constants.Layout.artworkSmallSize) * max(1, scale)
@@ -128,6 +132,7 @@ struct TrackRowView<MenuContent: View>: View {
     @State private var isHovering = false
     @State private var artworkImage: NSImage?
     @State private var loadedArtworkIdentity: String?
+    @State private var failedArtworkIdentity: String?
     @State private var isArtworkReady = false
     @State private var rowArtworkAccentColor: NSColor?
     @State private var loadedTintCacheKey: String?
@@ -818,12 +823,23 @@ struct TrackRowView<MenuContent: View>: View {
     }
 
     private var placeholderArtwork: some View {
-        RoundedRectangle(cornerRadius: Constants.Layout.TrackRow.artworkCornerRadius, style: .continuous)
-            .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035))
-            .frame(
-                width: Constants.Layout.artworkSmallSize,
-                height: Constants.Layout.artworkSmallSize
-            )
+        let shouldShowTemplate = !model.hasArtworkSource
+            || failedArtworkIdentity == model.artworkIdentity
+        return Group {
+            if shouldShowTemplate {
+                ArtworkPlaceholderView.trackRow(
+                    isGrayscale: model.isMissing,
+                    templateSeed: model.artworkTrackID.uuidString
+                )
+            } else {
+                RoundedRectangle(cornerRadius: Constants.Layout.TrackRow.artworkCornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035))
+                    .frame(
+                        width: Constants.Layout.artworkSmallSize,
+                        height: Constants.Layout.artworkSmallSize
+                    )
+            }
+        }
     }
 
     @MainActor
@@ -884,14 +900,17 @@ struct TrackRowView<MenuContent: View>: View {
             guard !Task.isCancelled else { return }
             artworkImage = image
             loadedArtworkIdentity = requestedIdentity
+            failedArtworkIdentity = nil
             isArtworkReady = true
         } else if let lowImage = await pipeline.load(lowRequest) {
             guard !Task.isCancelled else { return }
             artworkImage = lowImage
             loadedArtworkIdentity = requestedIdentity
+            failedArtworkIdentity = nil
             isArtworkReady = true
         } else {
             guard !Task.isCancelled else { return }
+            failedArtworkIdentity = requestedIdentity
             if loadedArtworkIdentity == requestedIdentity {
                 artworkImage = nil
                 loadedArtworkIdentity = nil

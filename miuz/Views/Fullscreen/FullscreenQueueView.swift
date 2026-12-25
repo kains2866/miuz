@@ -421,7 +421,8 @@ private struct QueueRow: View {
             ArtworkPlaceholderView.queueRow(
                 artworkSize: 44,
                 scale: scale,
-                themeColor: tintColor ?? (isPlaying ? currentRowForegroundColor : textPalette.secondary)
+                themeColor: tintColor ?? (isPlaying ? currentRowForegroundColor : textPalette.secondary),
+                templateSeed: track.trackArtworkSource() == nil ? track.id.uuidString : nil
             )
         }
     }

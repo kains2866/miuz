@@ -677,7 +677,8 @@ private struct WindowPlaybackQueueRow: View {
             ArtworkPlaceholderView.queueRow(
                 artworkSize: artworkSize,
                 scale: 1,
-                themeColor: tintColor ?? (isPlaying ? primaryColor : secondaryColor)
+                themeColor: tintColor ?? (isPlaying ? primaryColor : secondaryColor),
+                templateSeed: track.trackArtworkSource() == nil ? track.id.uuidString : nil
             )
         }
     }

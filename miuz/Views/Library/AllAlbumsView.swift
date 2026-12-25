@@ -369,6 +369,7 @@ private struct AlbumListRow: View {
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(\.colorScheme) private var colorScheme
     @State private var image: NSImage?
+    @State private var hasCompletedArtworkLoad = false
     @State private var isHovering = false
 
     private let artworkSize: CGFloat = 60
@@ -431,7 +432,8 @@ private struct AlbumListRow: View {
                     clipShape: .continuous,
                     iconSize: 22,
                     iconOpacity: 0.0,
-                    themeColor: Color.primary.opacity(0.04)
+                    themeColor: Color.primary.opacity(0.04),
+                    templateSeed: hasCompletedArtworkLoad ? album.canonicalKey : nil
                 )
             }
         }
@@ -504,6 +506,7 @@ private struct AlbumListRow: View {
     }
 
     private func loadArtwork() async {
+        defer { hasCompletedArtworkLoad = true }
         let targetSize = CGSize(width: 132, height: 132)
         if let data = album.artworkData, !data.isEmpty {
             let checksum = ArtworkLoader.checksum(for: data)

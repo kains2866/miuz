@@ -1637,7 +1637,15 @@ private struct RotatingCoverArtwork: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } else {
-                ArtworkPlaceholderView.nowPlaying(size: size, cornerRadius: 0, isCircle: true)
+                ArtworkPlaceholderView.nowPlaying(
+                    size: size,
+                    cornerRadius: 0,
+                    isCircle: true,
+                    templateSeed: FallbackCoverTemplate.resolvedSeed(
+                        trackID: context.track?.id,
+                        fallbackTitle: context.track?.title
+                    )
+                )
             }
         }
         .clipShape(Circle())
