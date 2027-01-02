@@ -55,6 +55,10 @@ if [[ ! -f "$PRODUCT/.stamp" || "$(cat "$PRODUCT/.stamp")" != "$STAMP" ]]; then
       REVISION="$DSD_COMMIT"
     fi
     if [[ ! -d "$SOURCE/$ITEM/.git" ]]; then git clone "$URL" "$SOURCE/$ITEM"; fi
+    # A pinned commit can outlive the upstream branch that contained it.
+    if ! git -C "$SOURCE/$ITEM" cat-file -e "$REVISION^{commit}" 2>/dev/null; then
+      git -C "$SOURCE/$ITEM" fetch --no-tags origin "$REVISION"
+    fi
     git -C "$SOURCE/$ITEM" checkout --detach "$REVISION"
     [[ "$(git -C "$SOURCE/$ITEM" rev-parse HEAD)" == "$REVISION" ]]
     if [[ "$ITEM" == dsd-nexus ]]; then
