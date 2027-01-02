@@ -1,12 +1,12 @@
 {
-  "latestVersion": "2.6.4",
-  "build_number": 33,
-  "releaseURL": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.4",
-  "notes": "miuz 2.6.4（构建 33）适用于 Apple Silicon（arm64），macOS 26 或更高版本。全新「声涟」近白多层 Liquid Glass 应用图标（同步适配浅色与深色外观），并为自动补全后仍缺封面的歌曲与专辑新增 6 套确定性抽象模板封面，保留后续自动补全与手动换图能力。",
-  "version": "2.6.4",
-  "build": "33",
+  "latestVersion": "2.6.5",
+  "build_number": 34,
+  "releaseURL": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.5",
+  "notes": "miuz 2.6.5（构建 34）适用于 Apple Silicon（arm64），macOS 26 或更高版本。修复 Opus 和 Ogg Vorbis 歌曲显示文件名和「未知艺人」的问题。打开资料库后，miuz 会从可用的原文件中恢复缺失的歌曲信息，保留手动编辑和播放列表。",
+  "version": "2.6.5",
+  "build": "34",
   "channel": "production",
-  "release_notes_url": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.4",
-  "dmg_url": "https://github.com/kains2866/miuz-releases/releases/download/v2.6.4/miuz-2.6.4-macOS-arm64.dmg",
-  "generated_at": "2026-12-25T11:23:00Z"
+  "release_notes_url": "https://github.com/kains2866/miuz-releases/releases/tag/v2.6.5",
+  "dmg_url": "https://github.com/kains2866/miuz-releases/releases/download/v2.6.5/miuz-2.6.5-macOS-arm64.dmg",
+  "generated_at": "2027-01-02T08:43:00Z"
 }

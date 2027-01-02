@@ -1537,6 +1537,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             addedAt: meta.addedAt,
             importedAt: meta.importedAt,
             lyricsTimeOffsetMs: meta.lyricsTimeOffsetMs,
+            originalFilePath: meta.originalFilePath,
             mediaLocator: meta.mediaLocator,
             availability: availability,
             artworkData: nil,

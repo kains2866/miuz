@@ -88,14 +88,31 @@ struct Decoder {
     av_frame_free(&frame);
   }
   std::string tag(const char *key) const {
-    AVDictionaryEntry *entry =
-        format ? av_dict_get(format->metadata, key, nullptr, 0) : nullptr;
-    if (!entry && format && std::string(key) == "album_artist") {
-      entry = av_dict_get(format->metadata, "Album Artist", nullptr, 0);
-      if (!entry)
-        entry = av_dict_get(format->metadata, "albumartist", nullptr, 0);
+    if (!format)
+      return "";
+    auto lookup = [key](const AVDictionary *tags) -> const char * {
+      auto value = [tags](const char *name) -> const char * {
+        auto entry = av_dict_get(tags, name, nullptr, 0);
+        return entry && entry->value[0] ? entry->value : nullptr;
+      };
+      if (auto text = value(key))
+        return text;
+      if (std::strcmp(key, "album_artist") == 0) {
+        if (auto text = value("Album Artist"))
+          return text;
+        return value("albumartist");
+      }
+      return nullptr;
+    };
+    // Ogg stores comments on the selected audio stream. Container values
+    // (including aliases) retain precedence independently for each field.
+    if (auto text = lookup(format->metadata))
+      return text;
+    if (stream >= 0 && static_cast<unsigned>(stream) < format->nb_streams) {
+      if (auto text = lookup(format->streams[stream]->metadata))
+        return text;
     }
-    return entry ? entry->value : "";
+    return "";
   }
   std::string albumText(album_text_type_t type) const {
     const char *value = nullptr;
