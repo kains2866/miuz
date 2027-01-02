@@ -206,6 +206,8 @@ final class LibraryMutationCoordinator {
 
     var isolatedTargetCount: Int { isolatedTargetIDs.count }
 
+    func isTargetIsolated(_ id: String) -> Bool { isolatedTargetIDs.contains(id) }
+
     func waitForDrain() async {
         let warningTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {

@@ -340,13 +340,22 @@ final class LibrarySession: LibrarySessionLifecycle {
         // first so an association it can finish is visible to the verifier.
         await recoverPendingMutations()
         isLoaded = true
-        if referencedSourceReconciler != nil {
-            initialReconcileTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.runPostActivationWork()
-            }
-        } else if context.mode == .managed, let libraryChangeMonitor {
+        if referencedSourceReconciler == nil, context.mode == .managed, let libraryChangeMonitor {
             try await startManagedLibraryMonitor(libraryChangeMonitor)
+        }
+        initialReconcileTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.runPostActivationWork()
+            guard !Task.isCancelled, !self.isClosed else { return }
+            let resolver = LocalAudioResourceResolver(paths: self.context.paths,
+                authorizedSourceRoots: self.referencedSourceScope?.authorizedRoots ?? [:])
+            do {
+                try await OggTagRecovery.run(repository: self.repository, resolver: resolver, mutations: self.mutationCoordinator)
+            } catch is CancellationError {
+                return
+            } catch {
+                Log.warning("[LibrarySession] Ogg tag recovery deferred: \(error)", category: .library)
+            }
         }
     }
 

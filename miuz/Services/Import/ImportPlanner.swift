@@ -1130,7 +1130,7 @@ final class ImportPlanner {
 
     // MARK: - §10.3/§10.4 evidence helpers
 
-    nonisolated private static func embeddedSnapshot(
+    nonisolated static func embeddedSnapshot(
         from fields: ImportMetadataExtractor.ExtractedMetadataFields,
         durationSeconds: Double
     ) -> EmbeddedMetadataSnapshot? {

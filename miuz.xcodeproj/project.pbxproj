@@ -110,6 +110,7 @@
 		F01000000000000000000003 /* PlaybackCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000003 /* PlaybackCommands.swift */; };
 		F01000000000000000000006 /* MiuzApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000006 /* MiuzApp.swift */; };
 		AA1100000000000000000012 /* miuzTests/AudioProgramSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1100000000000000000011 /* miuzTests/AudioProgramSupportTests.swift */; };
+		BC3411000000000000000012 /* miuzTests/OggTagRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC3411000000000000000011 /* miuzTests/OggTagRecoveryTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -249,6 +250,7 @@
 		E01000000000000000000003 /* PlaybackCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackCommands.swift; path = miuz/PlaybackCommands.swift; sourceTree = "<group>"; };
 		E01000000000000000000006 /* MiuzApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MiuzApp.swift; path = miuz/MiuzApp.swift; sourceTree = "<group>"; };
 		AA1100000000000000000011 /* miuzTests/AudioProgramSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = miuzTests/AudioProgramSupportTests.swift; sourceTree = SOURCE_ROOT; };
+		BC3411000000000000000011 /* miuzTests/OggTagRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = miuzTests/OggTagRecoveryTests.swift; sourceTree = SOURCE_ROOT; };
 		DA0000000000000000000011 /* miuzTests/PromptSystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = miuzTests/PromptSystemTests.swift; sourceTree = SOURCE_ROOT; };
 		E13300000000000000000011 /* miuzTests/PlaylistArtworkRecolorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = miuzTests/PlaylistArtworkRecolorTests.swift; sourceTree = SOURCE_ROOT; };
 		DA0000000000000000000022 /* miuzTests/LibraryAutomationPatchRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = miuzTests/LibraryAutomationPatchRefreshTests.swift; sourceTree = SOURCE_ROOT; };
@@ -508,6 +510,7 @@
 				C3A200000000000000000011 /* miuzTests/AutomaticCoverLookupTests.swift */,
 				C3A300000000000000000011 /* miuzTests/ArtworkRenovationWorkSourceTests.swift */,
 				AA1100000000000000000011 /* miuzTests/AudioProgramSupportTests.swift */,
+				BC3411000000000000000011 /* miuzTests/OggTagRecoveryTests.swift */,
 				DA0000000000000000000011 /* miuzTests/PromptSystemTests.swift */,
 				E13300000000000000000011 /* miuzTests/PlaylistArtworkRecolorTests.swift */,
 				DA0000000000000000000022 /* miuzTests/LibraryAutomationPatchRefreshTests.swift */,
@@ -924,6 +927,7 @@
 				C3A200000000000000000001 /* miuzTests/AutomaticCoverLookupTests.swift in Sources */,
 				C3A300000000000000000001 /* miuzTests/ArtworkRenovationWorkSourceTests.swift in Sources */,
 				AA1100000000000000000012 /* miuzTests/AudioProgramSupportTests.swift in Sources */,
+				BC3411000000000000000012 /* miuzTests/OggTagRecoveryTests.swift in Sources */,
 				DA0000000000000000000001 /* miuzTests/PromptSystemTests.swift in Sources */,
 				E13300000000000000000001 /* miuzTests/PlaylistArtworkRecolorTests.swift in Sources */,
 				DA0000000000000000000021 /* miuzTests/LibraryAutomationPatchRefreshTests.swift in Sources */,
